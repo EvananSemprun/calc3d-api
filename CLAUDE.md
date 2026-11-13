@@ -3026,12 +3026,35 @@ DASH=$(curl -s "https://calc3d-web.pages.dev/$IDX" | grep -oE 'Dashboard-[A-Za-z
 curl -s "https://calc3d-web.pages.dev/assets/$DASH" | grep -c "un texto nuevo del cambio"
 ```
 
+⚠️ **Y no toda pantalla tiene chunk propio.** La de filamento va dentro de
+`assets/index-*.js`. Antes de buscar, mirar qué chunks referencia el index
+(`grep -oE '[A-Za-z]+-[A-Za-z0-9_-]{8}\.js'`): si la pantalla no está ahí, el
+texto se busca en el index y no en un chunk que no existe.
+
+⚠️ **La cadena con la que verificás tiene que ser NUEVA de ese cambio, y eso se
+PRUEBA.** El 13/11 la verificación del panel dio un **falso positivo**: buscó
+«Se reactiva sola al registrar una compra con rollos», la encontró, y era una
+frase que **ya estaba antes de la fase** — así que dio por desplegado el bundle
+**viejo**. Lo delató que otras tres frases dieran 0 a la vez, imposible en un
+bundle, que es atómico. El paso que falta nunca es mirar más fuerte, es este:
+
+```bash
+# ¿esta frase ya existía antes del cambio? Si devuelve algo, NO sirve para verificar.
+git grep -c "la frase" <commit-anterior-al-cambio> -- apps/web/src packages/shared/src
+```
+
+Verificar con **dos o tres** cadenas, no con una: si una sola da 0 mientras otra
+da 1, no es un despliegue a medias, es que una de las dos está mal elegida.
+
 **Y las migraciones aplicadas**, que es lo que el `/health` no dice:
 
 ```sql
 SELECT migration_name, finished_at, rolled_back_at
   FROM "_prisma_migrations" ORDER BY started_at DESC LIMIT 10;
 ```
+
+⚠️ **No hay columna `success`** en esta versión de Prisma: pedirla es un
+`ERROR: column "success" does not exist`. La señal es `rolled_back_at` nulo.
 
 `finished_at` nulo = **migración a medias**: el contenedor no arrancó.
 Verificado el 2026-10-19: 60 aplicadas, 0 con problema.
