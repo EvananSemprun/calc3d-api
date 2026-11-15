@@ -21,7 +21,10 @@ import {
   type StockMonthCloseDto,
   type StockMonthReopenDto,
   type StockMonthStatus,
+  promedioPorFicha,
   restockByColor,
+  type PesoMedido,
+  type PesoSobreElRolloLleno,
   type RestockGroup,
 } from '@calc3d/shared';
 import { INCLUIR_FACTURA, facturaDeLaCompra } from '../common/factura-de-la-compra';
@@ -35,6 +38,69 @@ interface CountRow {
   inUse: number;
   running: number;
   needsBrandCheck: boolean;
+  inUsePesoBalanza?: number | null;
+  inUseCarretePeso?: number | null;
+  inUseGramos?: number | null;
+  runningPesoBalanza?: number | null;
+  runningCarretePeso?: number | null;
+  runningGramos?: number | null;
+}
+
+/** Lo que se guarda de una casilla abierta: el juego de cuatro datos, todo null = sin pesar. */
+interface PesoGuardado {
+  pesoBalanza: number | null;
+  carreteTipoId: string | null;
+  carretePeso: number | null;
+  gramos: number | null;
+}
+
+const SIN_PESAR: PesoGuardado = { pesoBalanza: null, carreteTipoId: null, carretePeso: null, gramos: null };
+
+/**
+ * Qué se congela de UNA casilla abierta al cerrar (decisión 10).
+ *
+ * - Sin rollos en la casilla, o sin balanza: no hay nada que pesar.
+ * - Con balanza pero SIN tipo de carrete: cuenta como sin pesar. Asumir «sin
+ *   carrete» pesaría 0 y daría el peso entero como material: estimar, y de la
+ *   peor forma, porque inflaría el inventario. Se guarda lo que marcó la
+ *   balanza (es un dato) y nada más.
+ * - Con tipo: se COPIA su peso del catálogo AHORA y no se vuelve a leer nunca.
+ *   Si mañana corrigen el peso de ese tipo, los meses cerrados no se mueven.
+ *   Los gramos son `balanza − carrete`; si dan negativo el dato está roto y
+ *   queda sin pesar (sin gramos), igual que en `valorDelInventario`.
+ * - Un peso MAYOR que el rollo lleno NO se recorta: hay rollos reales de 1,02 kg.
+ *   Se guarda tal cual y se avisa (`pesosSobreElRolloLleno`).
+ */
+function pesoACongelar(
+  rollos: number,
+  medido: PesoMedido | null | undefined,
+  carretes: Map<string, number>,
+): PesoGuardado {
+  if (rollos <= 0 || !medido || medido.pesoBalanza === null) return SIN_PESAR;
+  if (medido.carreteTipoId === null) return { ...SIN_PESAR, pesoBalanza: medido.pesoBalanza };
+  const carretePeso = carretes.get(medido.carreteTipoId);
+  if (carretePeso === undefined) return { ...SIN_PESAR, pesoBalanza: medido.pesoBalanza };
+  const neto = medido.pesoBalanza - carretePeso;
+  return {
+    pesoBalanza: medido.pesoBalanza,
+    carreteTipoId: medido.carreteTipoId,
+    carretePeso,
+    gramos: neto >= 0 ? neto : null,
+  };
+}
+
+/** Lo que se sabe con verdad de un mes antes de reabrirlo. */
+export interface AvisoDeReapertura {
+  /** Valor del inventario que el mes tiene congelado ahora (USD). */
+  valorCongelado: number;
+  /** Rollos pesados que se desbloquean: al re-cerrar se congelan de nuevo. */
+  rollosPesadosDesbloqueados: number;
+}
+
+/** Día 1 del mes SIGUIENTE a `month`: el límite EXCLUSIVO de "hasta el cierre del mes". */
+function finDelMes(month: string): Date {
+  const desde = monthStart(month);
+  return new Date(Date.UTC(desde.getUTCFullYear(), desde.getUTCMonth() + 1, 1));
 }
 
 export interface FilamentSummary {
@@ -260,6 +326,11 @@ export class FilamentService {
   /** Si el mes está cerrado y desde cuándo se puede cerrar. */
   async monthStatus(organizationId: string, month: string, now = new Date()): Promise<StockMonthStatus> {
     const fila = await this.monthRow(organizationId, month);
+    // Un mes abierto no da números (como el resumen): lo guardado de una
+    // reapertura está desbloqueado y se va a reescribir al re-cerrar.
+    const pesos = fila?.closedAt
+      ? await this.pesosDelMes(organizationId, month)
+      : { rollosSinPesar: 0, pesosSobreElRolloLleno: [] };
     return {
       month,
       closed: !!fila?.closedAt,
@@ -267,7 +338,56 @@ export class FilamentService {
       reopenedAt: fila?.reopenedAt?.toISOString() ?? null,
       canClose: canCloseMonth(month, now),
       closableFrom: monthCloseDay(month),
+      ...pesos,
     };
+  }
+
+  /**
+   * Qué quedó sin pesar y qué pesa de más en un mes, LEYENDO lo congelado.
+   *
+   * Una casilla está pesada si y solo si tiene `gramos`: sin balanza, sin tipo
+   * de carrete o con balanza por debajo del carrete esa columna es null. Y una
+   * casilla admite pesar UN rollo: si hay 2 abiertos, el segundo es sin pesar.
+   * No hay estimación en ninguna rama: lo que falta se cuenta y se avisa.
+   */
+  private async pesosDelMes(
+    organizationId: string,
+    month: string,
+  ): Promise<{ rollosSinPesar: number; pesosSobreElRolloLleno: PesoSobreElRolloLleno[] }> {
+    const [filas, materiales] = await Promise.all([
+      this.countsOf(organizationId, month),
+      this.prisma.material.findMany({ where: { organizationId }, select: { id: true, name: true, rollGrams: true } }),
+    ]);
+    const ficha = new Map(materiales.map((m) => [m.id, m]));
+    let rollosSinPesar = 0;
+    const pesosSobreElRolloLleno: PesoSobreElRolloLleno[] = [];
+    for (const c of filas) {
+      const casillas = [
+        { casilla: 'inUse' as const, rollos: c.inUse, gramos: c.inUseGramos ?? null },
+        { casilla: 'running' as const, rollos: c.running, gramos: c.runningGramos ?? null },
+      ];
+      for (const x of casillas) {
+        if (x.rollos <= 0) continue;
+        if (x.gramos === null) {
+          rollosSinPesar += x.rollos;
+          continue;
+        }
+        rollosSinPesar += x.rollos - 1;
+        const m = ficha.get(c.materialId);
+        const gramosDelRollo = Number(m?.rollGrams ?? 0);
+        // Más que un rollo lleno: se guarda y se AVISA, no se recorta.
+        if (m && x.gramos > gramosDelRollo) {
+          pesosSobreElRolloLleno.push({
+            materialId: c.materialId,
+            nombre: m.name,
+            casilla: x.casilla,
+            gramos: x.gramos,
+            gramosDelRollo,
+          });
+        }
+      }
+    }
+    return { rollosSinPesar, pesosSobreElRolloLleno };
   }
 
   /**
@@ -311,15 +431,51 @@ export class FilamentService {
           vistos.add(c.materialId);
         }
 
+        // Los tipos de carrete que el cierre usa, validados contra ESTA cuenta
+        // ANTES de escribir nada: un id ajeno o borrado cortaría el cierre a medias.
+        const idsDeCarrete = [
+          ...new Set(
+            dto.counts.flatMap((c) => [c.inUsePeso?.carreteTipoId, c.runningPeso?.carreteTipoId]).filter((id): id is string => !!id),
+          ),
+        ];
+        const carretes = new Map<string, number>();
+        if (idsDeCarrete.length > 0) {
+          const tipos = await tx.tipoDeCarrete.findMany({
+            where: { organizationId, id: { in: idsDeCarrete } },
+            select: { id: true, gramos: true },
+          });
+          for (const t of tipos) carretes.set(t.id, t.gramos);
+          if (carretes.size !== idsDeCarrete.length) {
+            throw new NotFoundException(
+              'Uno de los tipos de carrete ya no existe (se borró o no es de esta cuenta). Recarga el conteo.',
+            );
+          }
+        }
+
         const porFicha = new Map(dto.counts.map((c) => [c.materialId, c]));
         for (const m of materiales) {
           const c = porFicha.get(m.id);
           const partes = { sealed: c?.sealed ?? 0, inUse: c?.inUse ?? 0, running: c?.running ?? 0 };
+          // ⚠️ CONGELAR (decisión 10): el peso del carrete se copia del catálogo
+          // AHORA y queda guardado. Nunca se vuelve a leer del tipo: si el tipo
+          // se corrige mañana, este mes no se mueve un gramo.
+          const inUse = pesoACongelar(partes.inUse, c?.inUsePeso, carretes);
+          const running = pesoACongelar(partes.running, c?.runningPeso, carretes);
+          const pesos = {
+            inUsePesoBalanza: inUse.pesoBalanza,
+            inUseCarreteTipoId: inUse.carreteTipoId,
+            inUseCarretePeso: inUse.carretePeso,
+            inUseGramos: inUse.gramos,
+            runningPesoBalanza: running.pesoBalanza,
+            runningCarreteTipoId: running.carreteTipoId,
+            runningCarretePeso: running.carretePeso,
+            runningGramos: running.gramos,
+          };
           await tx.stockCount.upsert({
             where: { materialId_month: { materialId: m.id, month } },
             // Contarlo a mano resuelve la duda de marca que dejó la importación.
-            update: { ...partes, needsBrandCheck: false, countedAt: now },
-            create: { ...partes, organizationId, materialId: m.id, month, countedAt: now },
+            update: { ...partes, ...pesos, needsBrandCheck: false, countedAt: now },
+            create: { ...partes, ...pesos, organizationId, materialId: m.id, month, countedAt: now },
           });
         }
 
@@ -336,16 +492,71 @@ export class FilamentService {
     return this.monthStatus(organizationId, dto.month, now);
   }
 
-  /** REABRE un mes cerrado para corregirlo. Los conteos no se tocan. */
-  async reopenMonth(organizationId: string, dto: StockMonthReopenDto, now = new Date()): Promise<StockMonthStatus> {
+  /**
+   * REABRE un mes cerrado para corregirlo. Los conteos no se tocan.
+   *
+   * Devuelve además `avisoDeImpacto`: lo que se puede saber con verdad ANTES de
+   * re-cerrar — el valor que tiene congelado el mes ahora y cuántos rollos
+   * pesados se desbloquean (al re-cerrar se vuelven a congelar con el catálogo
+   * de ese momento).
+   *
+   * ⚠️ FALTA A PROPÓSITO cuánto se mueve la ganancia acumulada: hoy esa cuenta
+   * (`printers.module.ts`) no mira el inventario, así que el aviso diría siempre
+   * «se mueve $0,00» mientras el mes sí cambia. Un aviso que dice que no pasa
+   * nada cuando sí pasa es peor que no tenerlo. La Tarea 7 se lo suma cuando la
+   * ganancia dependa del inventario; no es un olvido.
+   */
+  async reopenMonth(
+    organizationId: string,
+    dto: StockMonthReopenDto,
+    now = new Date(),
+  ): Promise<StockMonthStatus & { avisoDeImpacto: AvisoDeReapertura }> {
     const fila = await this.monthRow(organizationId, dto.month);
     if (!fila?.closedAt) throw new ConflictException(`${etiquetaMes(dto.month)} no está cerrado.`);
 
+    // Se mide ANTES de reabrir: después el mes ya no da números.
+    const avisoDeImpacto = await this.impactoDeReabrir(organizationId, dto.month);
     await this.prisma.stockMonth.update({
       where: { organizationId_month: { organizationId, month: monthStart(dto.month) } },
       data: { closedAt: null, reopenedAt: now },
     });
-    return this.monthStatus(organizationId, dto.month, now);
+    return { ...(await this.monthStatus(organizationId, dto.month, now)), avisoDeImpacto };
+  }
+
+  private async impactoDeReabrir(organizationId: string, month: string): Promise<AvisoDeReapertura> {
+    const [filas, compras] = await Promise.all([
+      this.countsOf(organizationId, month),
+      this.comprasHasta(organizationId, month),
+    ]);
+    const materiales = await this.prisma.material.findMany({
+      where: { organizationId },
+      select: { id: true, rollGrams: true },
+    });
+    const gramosDelRollo = new Map(materiales.map((m) => [m.id, Number(m.rollGrams)]));
+    // El límite de `promedioPorFicha` es EXCLUSIVO: el día 1 del mes SIGUIENTE.
+    const promedios = promedioPorFicha(
+      compras.map((c) => ({ materialId: c.materialId, amount: c.amount, quantity: c.quantity, date: c.date })),
+      finDelMes(month),
+    );
+    let pesadosDesbloqueados = 0;
+    const valor = valorDelInventario(
+      filas.map((c) => {
+        const pesados = [
+          { rollos: c.inUse, balanza: c.inUsePesoBalanza, carrete: c.inUseCarretePeso, gramos: c.inUseGramos },
+          { rollos: c.running, balanza: c.runningPesoBalanza, carrete: c.runningCarretePeso, gramos: c.runningGramos },
+        ].filter((x) => x.rollos > 0 && x.gramos != null && x.balanza != null && x.carrete != null);
+        pesadosDesbloqueados += pesados.length;
+        return {
+          materialId: c.materialId,
+          sealed: c.sealed,
+          abiertosSinPesar: c.inUse + c.running - pesados.length,
+          pesados: pesados.map((x) => ({ pesoEnBalanza: x.balanza as number, pesoDelCarrete: x.carrete as number })),
+          promedioDelRollo: promedios.get(c.materialId) ?? null,
+          gramosDelRollo: gramosDelRollo.get(c.materialId) ?? 0,
+        };
+      }),
+    );
+    return { valorCongelado: valor.total, rollosPesadosDesbloqueados: pesadosDesbloqueados };
   }
 
   /** El mes cerrado más reciente (`'AAAA-MM'`), o null si todavía no se cerró ninguno. */
@@ -460,18 +671,33 @@ export class FilamentService {
    * fecha. Mirar un mes de agosto con compras de octubre sería hacer trampa.
    */
   private async purchasedUpTo(organizationId: string, month: string): Promise<Record<string, number>> {
-    const desde = monthStart(month);
-    const hasta = new Date(Date.UTC(desde.getUTCFullYear(), desde.getUTCMonth() + 1, 1));
-    const compras = await this.prisma.expense.findMany({
-      where: { organizationId, materialId: { not: null }, date: { lt: hasta } },
-      select: { materialId: true, quantity: true },
-    });
+    const compras = await this.comprasHasta(organizationId, month);
     const porFicha: Record<string, number> = {};
     for (const c of compras) {
-      if (!c.materialId) continue;
       porFicha[c.materialId] = (porFicha[c.materialId] ?? 0) + (c.quantity ?? 0);
     }
     return porFicha;
+  }
+
+  /**
+   * Las compras de filamento (un `Expense` con `materialId`) hasta el cierre del
+   * mes, con monto y fecha. UN solo camino: lo comparten los rollos comprados
+   * (`purchasedUpTo`) y el precio promedio con que se valúa el mes; con dos
+   * consultas, el día que una cambie dirían cosas distintas de las mismas compras.
+   */
+  private async comprasHasta(
+    organizationId: string,
+    month: string,
+  ): Promise<{ materialId: string; amount: number; quantity: number | null; date: Date }[]> {
+    const compras = await this.prisma.expense.findMany({
+      where: { organizationId, materialId: { not: null }, date: { lt: finDelMes(month) } },
+      select: { materialId: true, quantity: true, amount: true, date: true },
+    });
+    return compras.flatMap((c) =>
+      c.materialId
+        ? [{ materialId: c.materialId, amount: Number(c.amount ?? 0), quantity: c.quantity ?? null, date: c.date }]
+        : [],
+    );
   }
 
   /**

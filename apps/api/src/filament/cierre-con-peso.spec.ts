@@ -1,0 +1,363 @@
+import { NotFoundException } from '@nestjs/common';
+import { baseFalsa } from '../common/unir-fichas.fake';
+import { MaterialsService } from '../materials/materials.service';
+import { FilamentService } from './filament.service';
+
+/**
+ * EL CIERRE PESA, CONGELA Y AVISA (decisión 10 de «filamento como inventario»).
+ *
+ * Un rollo empezado vale LO QUE PESA; si no se pesó, vale 0 y se avisa — nunca se
+ * estima. Al cerrar el mes se guardan, por casilla abierta, los cuatro datos que
+ * explican el número: la balanza, el tipo de carrete elegido, el peso que ese
+ * tipo tenía EN ESE MOMENTO y los gramos resultantes. El peso se copia del
+ * catálogo al cerrar y no se vuelve a leer: corregir el tipo mañana no mueve los
+ * meses ya cerrados.
+ *
+ * Los números están CLAVADOS a mano, no medidos con la misma función.
+ */
+
+const ORG = 'org-A';
+const AGOSTO = new Date('2026-08-01T00:00:00Z');
+/** Cualquier día desde el 31/08 sirve para cerrar agosto. */
+const AL_CIERRE = new Date('2026-09-02T12:00:00Z');
+const D = (iso: string) => new Date(`${iso}T00:00:00Z`);
+
+interface Fila extends Record<string, unknown> {
+  id: string;
+}
+
+/** Una base en memoria con lo justo que lee y escribe el cierre. */
+function fake(opciones: { materiales?: Fila[]; compras?: Fila[]; tipos?: Fila[] } = {}) {
+  const materiales = opciones.materiales ?? [
+    { id: 'm1', organizationId: ORG, name: 'PLA Negro', rollGrams: 1000 },
+    { id: 'm2', organizationId: ORG, name: 'PLA Blanco', rollGrams: 1000 },
+    { id: 'm3', organizationId: ORG, name: 'PETG Rojo', rollGrams: 1000 },
+  ];
+  const tipos: Fila[] = opciones.tipos ?? [
+    { id: 't1', organizationId: ORG, nombre: 'Creality', gramos: 200 },
+    { id: 't2', organizationId: ORG, nombre: 'Bambu', gramos: 150 },
+  ];
+  const compras: Fila[] = opciones.compras ?? [];
+  const conteos: Fila[] = [];
+  const meses: Fila[] = [];
+  let ids = 0;
+
+  const mismoMes = (a: unknown, b: unknown) => (a as Date).getTime() === (b as Date).getTime();
+  const prisma = {
+    material: {
+      findMany: jest.fn(async ({ where }: { where: { organizationId: string } }) =>
+        materiales.filter((m) => m.organizationId === where.organizationId),
+      ),
+    },
+    tipoDeCarrete: {
+      findMany: jest.fn(async ({ where }: { where: { organizationId: string; id: { in: string[] } } }) =>
+        tipos.filter((t) => t.organizationId === where.organizationId && where.id.in.includes(t.id)),
+      ),
+    },
+    expense: {
+      findMany: jest.fn(async ({ where }: { where: { organizationId: string; date: { lt: Date } } }) =>
+        compras.filter((c) => c.organizationId === where.organizationId && (c.date as Date) < where.date.lt),
+      ),
+    },
+    stockCount: {
+      findMany: jest.fn(async ({ where }: { where: { organizationId: string; month: Date } }) =>
+        conteos.filter((c) => c.organizationId === where.organizationId && mismoMes(c.month, where.month)),
+      ),
+      upsert: jest.fn(
+        async ({
+          where,
+          update,
+          create,
+        }: {
+          where: { materialId_month: { materialId: string; month: Date } };
+          update: Record<string, unknown>;
+          create: Record<string, unknown>;
+        }) => {
+          const { materialId, month } = where.materialId_month;
+          const hay = conteos.find((c) => c.materialId === materialId && mismoMes(c.month, month));
+          if (hay) return Object.assign(hay, update);
+          const nueva = { id: `c${++ids}`, ...create } as Fila;
+          conteos.push(nueva);
+          return nueva;
+        },
+      ),
+    },
+    stockMonth: {
+      findUnique: jest.fn(async ({ where }: { where: { organizationId_month: { organizationId: string; month: Date } } }) =>
+        meses.find((m) => m.organizationId === where.organizationId_month.organizationId && mismoMes(m.month, where.organizationId_month.month)) ?? null,
+      ),
+      upsert: jest.fn(
+        async ({
+          where,
+          update,
+          create,
+        }: {
+          where: { organizationId_month: { organizationId: string; month: Date } };
+          update: Record<string, unknown>;
+          create: Record<string, unknown>;
+        }) => {
+          const hay = meses.find((m) => mismoMes(m.month, where.organizationId_month.month));
+          if (hay) return Object.assign(hay, update);
+          const nueva = { id: `s${++ids}`, reopenedAt: null, ...create } as Fila;
+          meses.push(nueva);
+          return nueva;
+        },
+      ),
+      update: jest.fn(
+        async ({ where, data }: { where: { organizationId_month: { month: Date } }; data: Record<string, unknown> }) =>
+          Object.assign(meses.find((m) => mismoMes(m.month, where.organizationId_month.month)) as Fila, data),
+      ),
+    },
+    $transaction: jest.fn(async (cb: (tx: unknown) => unknown): Promise<unknown> => cb(prisma)),
+  };
+  return { prisma, tipos, conteos, meses, servicio: new FilamentService(prisma as never) };
+}
+
+const compra = (id: string, materialId: string, quantity: number, amount: number, fecha: string) => ({
+  id,
+  organizationId: ORG,
+  materialId,
+  quantity,
+  amount,
+  date: D(fecha),
+});
+
+const cierre = (counts: Record<string, unknown>[]) => ({ month: '2026-08', counts }) as never;
+const conteoDe = (conteos: Fila[], materialId: string) => conteos.find((c) => c.materialId === materialId) as Fila;
+
+describe('El cierre pesa, congela y avisa', () => {
+  it('al cerrar, los gramos de cada rollo pesado quedan guardados', async () => {
+    const { servicio, conteos } = fake();
+
+    await servicio.closeMonth(
+      ORG,
+      cierre([
+        {
+          materialId: 'm1',
+          inUse: 1,
+          running: 1,
+          inUsePeso: { pesoBalanza: 700, carreteTipoId: 't1' },
+          runningPeso: { pesoBalanza: 450, carreteTipoId: 't2' },
+        },
+      ]),
+      AL_CIERRE,
+    );
+
+    // 700 − 200 = 500 g y 450 − 150 = 300 g: los CUATRO datos de cada casilla.
+    expect(conteoDe(conteos, 'm1')).toMatchObject({
+      inUsePesoBalanza: 700,
+      inUseCarreteTipoId: 't1',
+      inUseCarretePeso: 200,
+      inUseGramos: 500,
+      runningPesoBalanza: 450,
+      runningCarreteTipoId: 't2',
+      runningCarretePeso: 150,
+      runningGramos: 300,
+    });
+    // Una ficha que no vino en el conteo se guarda en 0 y sin pesar: no inventa nada.
+    expect(conteoDe(conteos, 'm2')).toMatchObject({ inUse: 0, inUseGramos: null, inUseCarretePeso: null });
+  });
+
+  it('al cerrar, el peso del carrete usado queda guardado: cambiarlo después NO mueve el mes', async () => {
+    const { servicio, conteos, tipos } = fake({ compras: [compra('e1', 'm1', 2, 40, '2026-08-10')] });
+    await servicio.closeMonth(
+      ORG,
+      cierre([{ materialId: 'm1', inUse: 1, running: 1, inUsePeso: { pesoBalanza: 700, carreteTipoId: 't1' }, runningPeso: { pesoBalanza: 450, carreteTipoId: 't2' } }]),
+      AL_CIERRE,
+    );
+
+    // Alguien corrige el peso de los dos tipos en Configuración.
+    for (const t of tipos) t.gramos = 999;
+
+    // Lo guardado no se movió un gramo…
+    expect(conteoDe(conteos, 'm1')).toMatchObject({
+      inUseCarretePeso: 200,
+      inUseGramos: 500,
+      runningCarretePeso: 150,
+      runningGramos: 300,
+    });
+    // …ni lo que vale el mes: (500 + 300) g × $20 por rollo de 1000 g = $16,00, clavado.
+    const reabierto = await servicio.reopenMonth(ORG, { month: '2026-08' }, AL_CIERRE);
+    expect(reabierto.avisoDeImpacto.valorCongelado).toBe(16);
+  });
+
+  it('el contrafáctico: re-cerrar SÍ lee el catálogo vigente (el congelado es del cierre, no un olvido)', async () => {
+    const { servicio, conteos, tipos } = fake();
+    const dto = cierre([{ materialId: 'm1', inUse: 1, inUsePeso: { pesoBalanza: 700, carreteTipoId: 't1' } }]);
+    await servicio.closeMonth(ORG, dto, AL_CIERRE);
+    tipos[0].gramos = 250;
+    await servicio.reopenMonth(ORG, { month: '2026-08' }, AL_CIERRE);
+    await servicio.closeMonth(ORG, dto, AL_CIERRE);
+
+    expect(conteoDe(conteos, 'm1')).toMatchObject({ inUseCarretePeso: 250, inUseGramos: 450 });
+  });
+
+  it('cuenta los rollos abiertos sin pesar y los devuelve en rollosSinPesar', async () => {
+    const { servicio } = fake();
+
+    const estado = await servicio.closeMonth(
+      ORG,
+      cierre([
+        // 2 abiertos y solo se pesó UNO (una casilla admite un peso): el otro es sin pesar.
+        { materialId: 'm1', inUse: 2, inUsePeso: { pesoBalanza: 700, carreteTipoId: 't1' } },
+        // Por acabarse y sin pesar.
+        { materialId: 'm2', running: 1 },
+        // Sin rollos en la casilla: el peso que viniera no cuenta ni se guarda.
+        { materialId: 'm3', inUse: 0, inUsePeso: { pesoBalanza: 700, carreteTipoId: 't1' } },
+      ]),
+      AL_CIERRE,
+    );
+
+    expect(estado.rollosSinPesar).toBe(2);
+    // Y el estado del mes lo repite tal cual (es lo que lee la pantalla).
+    expect((await servicio.monthStatus(ORG, '2026-08', AL_CIERRE)).rollosSinPesar).toBe(2);
+  });
+
+  it('un rollo sin tipo de carrete elegido cuenta como sin pesar aunque tenga balanza', async () => {
+    const { servicio, conteos } = fake();
+
+    const estado = await servicio.closeMonth(
+      ORG,
+      cierre([{ materialId: 'm1', inUse: 1, inUsePeso: { pesoBalanza: 700, carreteTipoId: null } }]),
+      AL_CIERRE,
+    );
+
+    // Asumir «sin carrete» pesaría 0 y daría los 700 g como material: estimar, e inflar el inventario.
+    expect(estado.rollosSinPesar).toBe(1);
+    expect(conteoDe(conteos, 'm1')).toMatchObject({ inUseCarreteTipoId: null, inUseCarretePeso: null, inUseGramos: null });
+  });
+
+  it('una balanza por debajo del carrete es un dato roto: sin pesar, no un rollo vacío', async () => {
+    const { servicio, conteos } = fake();
+
+    const estado = await servicio.closeMonth(
+      ORG,
+      cierre([{ materialId: 'm1', inUse: 1, inUsePeso: { pesoBalanza: 100, carreteTipoId: 't1' } }]),
+      AL_CIERRE,
+    );
+
+    expect(estado.rollosSinPesar).toBe(1);
+    expect(conteoDe(conteos, 'm1').inUseGramos).toBeNull();
+  });
+
+  // Review Focus 5
+  it('un peso mayor que rollo lleno + carrete se guarda igual, y se avisa; no se recorta', async () => {
+    const { servicio, conteos } = fake();
+
+    const estado = await servicio.closeMonth(
+      ORG,
+      cierre([
+        // 1300 − 200 = 1100 g en un rollo de 1000 g: pasa de lleno.
+        { materialId: 'm1', inUse: 1, inUsePeso: { pesoBalanza: 1300, carreteTipoId: 't1' } },
+        // 1200 − 200 = 1000 g: justo lleno, no avisa (el hermano alcanzable).
+        { materialId: 'm2', inUse: 1, inUsePeso: { pesoBalanza: 1200, carreteTipoId: 't1' } },
+      ]),
+      AL_CIERRE,
+    );
+
+    expect(conteoDe(conteos, 'm1').inUseGramos).toBe(1100); // sin recortar a 1000
+    expect(conteoDe(conteos, 'm2').inUseGramos).toBe(1000);
+    expect(estado.rollosSinPesar).toBe(0);
+    expect(estado.pesosSobreElRolloLleno).toEqual([
+      { materialId: 'm1', nombre: 'PLA Negro', casilla: 'inUse', gramos: 1100, gramosDelRollo: 1000 },
+    ]);
+  });
+
+  it('un tipo de carrete ajeno o borrado corta el cierre ANTES de escribir nada', async () => {
+    const { servicio, prisma, meses } = fake();
+
+    await expect(
+      servicio.closeMonth(
+        ORG,
+        cierre([{ materialId: 'm1', inUse: 1, inUsePeso: { pesoBalanza: 700, carreteTipoId: 't-de-otro' } }]),
+        AL_CIERRE,
+      ),
+    ).rejects.toThrow(NotFoundException);
+
+    expect(prisma.stockCount.upsert).not.toHaveBeenCalled();
+    expect(meses).toHaveLength(0);
+  });
+
+  it('reabrir un mes dice qué va a cambiar: el valor congelado y cuántos rollos pesados se desbloquean', async () => {
+    const { servicio } = fake({
+      compras: [
+        compra('e1', 'm1', 2, 40, '2026-08-10'),
+        // El ÚLTIMO día del mes SÍ cuenta: el límite de `promedioPorFicha` es exclusivo (día 1 del siguiente).
+        compra('e2', 'm1', 1, 23, '2026-08-31'),
+        // Del mes siguiente NO: valuar agosto con compras de septiembre sería hacer trampa.
+        compra('e3', 'm1', 1, 500, '2026-09-01'),
+      ],
+    });
+    await servicio.closeMonth(
+      ORG,
+      cierre([{ materialId: 'm1', sealed: 1, inUse: 1, inUsePeso: { pesoBalanza: 700, carreteTipoId: 't1' } }]),
+      AL_CIERRE,
+    );
+
+    const reabierto = await servicio.reopenMonth(ORG, { month: '2026-08' }, AL_CIERRE);
+
+    // Promedio (40 + 23) / 3 = $21 por rollo. 1 sellado = $21 + 500 g × $21 / 1000 g = $10,50 → $31,50.
+    expect(reabierto.avisoDeImpacto).toEqual({ valorCongelado: 31.5, rollosPesadosDesbloqueados: 1 });
+    expect(reabierto.closed).toBe(false);
+    expect(reabierto.rollosSinPesar).toBe(0); // abierto: no hay dato final
+    // ⚠️ Sin `gananciaAcumulada` A PROPÓSITO: hoy esa cuenta no mira el inventario y diría siempre $0 mientras
+    // el mes sí cambia. La Tarea 7 se la suma; que no esté no es un olvido.
+    expect(reabierto.avisoDeImpacto).not.toHaveProperty('gananciaAcumulada');
+  });
+});
+
+describe('Unir fichas después de cerrar (comportamiento MEDIDO, no una garantía deseada)', () => {
+  /**
+   * ⚠️ Unir suma los conteos de TODOS los meses, cerrados incluidos, y borra la fila
+   * de la ficha absorbida. Con pesos eso significa que el peso de la absorbida SE
+   * PIERDE: su rollo pasa a contar como sin pesar. Es la degradación correcta (no
+   * se promedia ni se hereda un peso que era de otro rollo: sería estimar), pero hoy
+   * ocurre EN SILENCIO y sobre un mes cerrado. Este test existe para que ese
+   * comportamiento quede medido y elegido en vez de descubierto dentro de tres meses.
+   * NO hay guarda ni confirmación: es trabajo aparte.
+   */
+  it('unir después de cerrar deja rollos sin pesar y el valor del mes baja en el rollo absorbido', async () => {
+    const ficha = (id: string, name: string) => ({ id, organizationId: ORG, name, type: 'PLA', brand: 'Sunlu', color: 'Negro', rollPrice: 25, rollGrams: 1000, status: 'ACTIVE' });
+    const conteo = (id: string, materialId: string, balanza: number, gramos: number) => ({
+      id, organizationId: ORG, materialId, month: AGOSTO, sealed: 0, inUse: 1, running: 0, needsBrandCheck: false,
+      inUsePesoBalanza: balanza, inUseCarreteTipoId: 't1', inUseCarretePeso: 200, inUseGramos: gramos,
+      runningPesoBalanza: null, runningCarreteTipoId: null, runningCarretePeso: null, runningGramos: null,
+    });
+    const compraDe = (id: string, materialId: string) => ({
+      id, organizationId: ORG, materialId, quantity: 2, amount: 50, date: D('2026-08-10'), createdAt: D('2026-08-10'), description: null,
+    });
+    const armar = () => {
+    const base = baseFalsa({
+      material: [ficha('m1', 'PLA Negro'), ficha('m2', 'PLA Negro 2')],
+      expense: [compraDe('e1', 'm1'), compraDe('e2', 'm2')],
+      stockMonth: [{ id: 'sm8', organizationId: ORG, month: AGOSTO, closedAt: D('2026-09-01') }],
+      // m1: 500 g (700 − 200); m2: 300 g (500 − 200). Los dos a $25 el rollo.
+      stockCount: [conteo('c1', 'm1', 700, 500), conteo('c2', 'm2', 500, 300)],
+    });
+    // La base falsa solo actualiza por `id`; la reapertura lo hace por la clave compuesta.
+    (base.prisma.stockMonth as { update: unknown }).update = async () => ({});
+    return base;
+    };
+
+    // ANTES, medido sobre una copia idéntica (reabrir cambia el mes, así que no se puede medir sobre la misma).
+    // 500 g × $25 / 1000 g + 300 g × $25 / 1000 g = $12,50 + $7,50 = $20,00, clavado.
+    const copia = await new FilamentService(armar().prisma as never).reopenMonth(ORG, { month: '2026-08' }, AL_CIERRE);
+    expect(copia.avisoDeImpacto.valorCongelado).toBe(20);
+
+    const base = armar();
+    const filamento = new FilamentService(base.prisma as never);
+
+    const antes = await filamento.monthStatus(ORG, '2026-08', AL_CIERRE);
+    expect(antes.rollosSinPesar).toBe(0);
+
+    // Se une m1 (origen) dentro de m2 (destino).
+    await new MaterialsService(base.prisma as never).unir(ORG, 'm1', { destinoId: 'm2' } as never);
+
+    // DESPUÉS: m2 suma los 2 rollos abiertos pero conserva SOLO su peso (300 g). El de m1 se perdió.
+    const despues = await filamento.monthStatus(ORG, '2026-08', AL_CIERRE);
+    expect(despues.rollosSinPesar).toBe(1);
+    // 300 g × $25 / 1000 g = $7,50: bajó $12,50, el valor del rollo absorbido.
+    const reabierto = await filamento.reopenMonth(ORG, { month: '2026-08' }, AL_CIERRE);
+    expect(reabierto.avisoDeImpacto.valorCongelado).toBe(7.5);
+  });
+});

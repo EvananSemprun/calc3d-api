@@ -1073,6 +1073,8 @@ describe('Estado del mes', () => {
       closed: true,
       closedAt: '2026-09-01T12:00:00.000Z',
       reopenedAt: null,
+      rollosSinPesar: 0,
+      pesosSobreElRolloLleno: [],
       canClose: false,
       closableFrom: '2026-08-31',
     });
