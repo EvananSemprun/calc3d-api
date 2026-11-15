@@ -110,6 +110,7 @@ model Organization {
   materials        Material[]
   stockCounts      StockCount[]
   stockMonths      StockMonth[]
+  tiposDeCarrete   TipoDeCarrete[]
   printers         Printer[]
   components       Component[]
   clients          Client[]
@@ -315,6 +316,35 @@ model StockCount {
   inUse   Int      @default(0) // abierto, con material
   running Int      @default(0) // por acabarse (menos de un cuarto)
 
+  // El peso de lo EMPEZADO. Un rollo abierto vale lo que pesa, no lo que costó
+  // entero (decisión 10 del diseño de «filamento como inventario»). Cada casilla
+  // abierta (`inUse`, `running`) lleva su propio juego de cuatro columnas, y el
+  // juego completo existe para poder EXPLICAR el número sin depender de una
+  // configuración que pudo haber cambiado desde entonces:
+  //   - `*PesoBalanza`: lo que marcó la balanza, con el carrete puesto.
+  //   - `*CarreteTipoId`: qué carrete se descontó (el NOMBRE tiene que seguir
+  //     existiendo, por eso la relación es Restrict y no SetNull).
+  //   - `*CarretePeso`: los gramos de ese carrete CONGELADOS aquí. Si el tipo se
+  //     edita mañana, este mes no cambia de valor.
+  //   - `*Gramos`: el resultado (balanza − carrete), lo que vale el rollo.
+  // Todo anulable: null = «sin pesar», que vale 0 y se avisa (regla del dueño).
+  //
+  // ⚠️ UN peso por casilla, y es una decisión MEDIDA, no un olvido: una casilla
+  // puede contener más de un rollo (`inUse: 2`) y con un solo juego de columnas
+  // solo se puede pesar UNO; el resto cuenta como sin pesar. Se midió antes de
+  // decidirlo: 0 de 57 filas de conteo tenían más de un rollo abierto. La
+  // alternativa es una tabla por rollo pesado y no se paga mientras no haga falta.
+  inUsePesoBalanza     Int?
+  inUseCarreteTipo     TipoDeCarrete? @relation("CarreteInUse", fields: [inUseCarreteTipoId], references: [id], onDelete: Restrict)
+  inUseCarreteTipoId   String?
+  inUseCarretePeso     Int?
+  inUseGramos          Int?
+  runningPesoBalanza   Int?
+  runningCarreteTipo   TipoDeCarrete? @relation("CarreteRunning", fields: [runningCarreteTipoId], references: [id], onDelete: Restrict)
+  runningCarreteTipoId String?
+  runningCarretePeso   Int?
+  runningGramos        Int?
+
   /// El conteo se importó del Excel sin saber la marca del rollo. Se apaga al
   /// moverlo al material correcto.
   needsBrandCheck Boolean  @default(false)
@@ -322,6 +352,29 @@ model StockCount {
 
   @@unique([materialId, month])
   @@index([organizationId, month])
+}
+
+/// Catálogo de carretes vacíos (cuánto pesa el plástico/cartón del carrete de
+/// cada marca). Sirve para restar el carrete a lo que marca la balanza y saber
+/// cuánto filamento queda de verdad en un rollo empezado.
+/// ⚠️ El conteo CONGELA el peso que usó, pero el NOMBRE vive acá: por eso las
+/// relaciones desde `StockCount` son `Restrict` — borrar un tipo dejaría un mes
+/// pasado con un número que nadie puede justificar.
+/// ⚠️ Nombre único por organización: dos tipos con el mismo nombre serían un
+/// error de carga, y con el peso congelado no habría forma de saber cuál se usó.
+/// (La comparación sin distinguir mayúsculas la hace el servicio.)
+model TipoDeCarrete {
+  id             String       @id @default(cuid())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organizationId String
+  nombre         String
+  /// Peso del carrete vacío, en gramos.
+  gramos         Int
+
+  conteosInUse   StockCount[] @relation("CarreteInUse")
+  conteosRunning StockCount[] @relation("CarreteRunning")
+
+  @@unique([organizationId, nombre])
 }
 
 /// Cierre del conteo físico de un mes. Un mes SIN fila está abierto (nunca se

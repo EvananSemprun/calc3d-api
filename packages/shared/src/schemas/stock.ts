@@ -86,6 +86,33 @@ export const StockCountPartsSchema = z.object({
 export type StockCountParts = z.infer<typeof StockCountPartsSchema>;
 
 /**
+ * El peso de UN rollo empezado en una casilla (`inUse` o `running`). Los cuatro
+ * campos existen para poder explicar el número sin depender de una configuración
+ * que pudo cambiar: lo que marcó la balanza, el tipo de carrete elegido, el peso
+ * de ese carrete CONGELADO y los gramos resultantes. Todo null = sin pesar.
+ *
+ * ⚠️ Una casilla admite pesar UN rollo (decisión medida: 0 de 57 filas tenían
+ * más de uno abierto); si hay más, el resto cuenta como sin pesar.
+ * Todavía NO está enganchado a `StockMonthCloseSchema`: el contrato existe
+ * antes que el comportamiento, y cerrar el mes se comporta igual que antes.
+ */
+export const PesoDeCasillaSchema = z.object({
+  pesoBalanza: z.number().int().min(0).nullable(),
+  carreteTipoId: z.string().min(1).nullable(),
+  carretePeso: z.number().int().min(0).nullable(),
+  gramos: z.number().int().min(0).nullable(),
+});
+export type PesoDeCasilla = z.infer<typeof PesoDeCasillaSchema>;
+
+/** Tipo de carrete vacío del catálogo (cuánto pesa el carrete). */
+export const TipoDeCarreteSchema = z.object({
+  id: z.string(),
+  nombre: z.string().trim().min(1, 'El tipo necesita un nombre'),
+  gramos: z.number().int().min(0, 'El peso no puede ser negativo'),
+});
+export type TipoDeCarrete = z.infer<typeof TipoDeCarreteSchema>;
+
+/**
  * CERRAR el conteo de un mes: la única forma de escribir conteos. Lo que no
  * viene en `counts` se guarda en 0 (casillas vacías = no hay, como el Excel).
  */
