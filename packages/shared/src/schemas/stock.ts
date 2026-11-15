@@ -112,6 +112,12 @@ export const TipoDeCarreteSchema = z.object({
 });
 export type TipoDeCarrete = z.infer<typeof TipoDeCarreteSchema>;
 
+/** Alta y edición: lo que ENTRA no lleva `id` (lo pone la base / la ruta). */
+export const TipoDeCarreteCreateSchema = TipoDeCarreteSchema.omit({ id: true });
+export const TipoDeCarreteUpdateSchema = TipoDeCarreteCreateSchema.partial();
+export type TipoDeCarreteCreate = z.infer<typeof TipoDeCarreteCreateSchema>;
+export type TipoDeCarreteUpdate = z.infer<typeof TipoDeCarreteUpdateSchema>;
+
 const PESO_BALANZA_MAXIMO = 1_000_000;
 
 /**

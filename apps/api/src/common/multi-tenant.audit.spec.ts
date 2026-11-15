@@ -4,6 +4,7 @@ import { StoreService } from '../store/store.service';
 import { ClientsService } from '../clients/clients.module';
 import { CashService } from '../cash/cash.service';
 import { CounterpartiesService } from '../cash/counterparties.service';
+import { TiposDeCarreteService } from '../settings/tipos-de-carrete.service';
 import { CashAccountsService } from '../cash/cash-accounts.service';
 import { GoalsService } from '../goals/goals.module';
 import { LoansService } from '../loans/loans.module';
@@ -506,5 +507,37 @@ describe('Aislamiento multi-tenant — tipos de carrete del cierre', () => {
     const prisma = montar();
     await new FilamentService(prisma).closeMonth(OTHER, dto('mB'), FECHA);
     expect(prisma.stockCount.upsert).toHaveBeenCalled();
+  });
+});
+
+describe('TiposDeCarreteService (tipos de carrete)', () => {
+  it('list filtra por organizationId', async () => {
+    const prisma = { tipoDeCarrete: { findMany: jest.fn().mockResolvedValue([]) } };
+    await new TiposDeCarreteService(prisma as never).list(ORG);
+    expect(prisma.tipoDeCarrete.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { organizationId: ORG } }),
+    );
+  });
+
+  it('remove NO borra un tipo de otra organización, y SÍ el de la propia (hermano)', async () => {
+    const tipo = { id: 't1', organizationId: OTHER, nombre: 'Ajeno', gramos: 200 };
+    const montar = () => ({
+      tipoDeCarrete: {
+        findFirst: jest.fn(({ where }: never) => {
+          const w = where as { id: string; organizationId?: string };
+          return w.id === tipo.id && (w.organizationId === undefined || w.organizationId === OTHER) ? tipo : null;
+        }),
+        delete: jest.fn(),
+      },
+      stockCount: { count: jest.fn().mockResolvedValue(0) },
+    });
+
+    const ajena = montar();
+    await expect(new TiposDeCarreteService(ajena as never).remove(ORG, 't1')).rejects.toThrow(NotFoundException);
+    expect(ajena.tipoDeCarrete.delete).not.toHaveBeenCalled();
+
+    const propia = montar();
+    await new TiposDeCarreteService(propia as never).remove(OTHER, 't1');
+    expect(propia.tipoDeCarrete.delete).toHaveBeenCalled();
   });
 });

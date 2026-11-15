@@ -26,6 +26,7 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { PrismaService } from '../prisma/prisma.service';
+import { TiposDeCarreteController, TiposDeCarreteService } from './tipos-de-carrete.service';
 
 /** Firma binaria de cada formato aceptado. El mime que declara el cliente NO es
  *  prueba de nada: se compara contra los primeros bytes del archivo. */
@@ -179,8 +180,8 @@ export class SettingsController {
 }
 
 @Module({
-  controllers: [SettingsController],
-  providers: [SettingsService],
+  controllers: [SettingsController, TiposDeCarreteController],
+  providers: [SettingsService, TiposDeCarreteService],
   exports: [SettingsService],
 })
 export class SettingsModule {}
