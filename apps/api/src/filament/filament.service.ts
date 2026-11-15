@@ -57,8 +57,8 @@ interface PesoGuardado {
 const SIN_PESAR: PesoGuardado = { pesoBalanza: null, carreteTipoId: null, carretePeso: null, gramos: null };
 
 /** El peso que una casilla ya tenía guardado, tal cual (nada se recalcula contra el catálogo). */
-function conservado(rollos: number, previo: CountRow | undefined, casilla: 'inUse' | 'running'): PesoGuardado {
-  if (rollos <= 0 || !previo) return SIN_PESAR;
+function guardadoDe(previo: CountRow | undefined, casilla: 'inUse' | 'running'): PesoGuardado {
+  if (!previo) return SIN_PESAR;
   const p = previo as unknown as Record<string, number | string | null | undefined>;
   return {
     pesoBalanza: (p[`${casilla}PesoBalanza`] as number | null | undefined) ?? null,
@@ -66,6 +66,11 @@ function conservado(rollos: number, previo: CountRow | undefined, casilla: 'inUs
     carretePeso: (p[`${casilla}CarretePeso`] as number | null | undefined) ?? null,
     gramos: (p[`${casilla}Gramos`] as number | null | undefined) ?? null,
   };
+}
+
+/** Sin rollos en la casilla no hay nada que conservar: un peso viejo reaparecería en un re-cierre 0 → 1. */
+function conservado(rollos: number, guardado: PesoGuardado): PesoGuardado {
+  return rollos <= 0 ? SIN_PESAR : guardado;
 }
 
 /**
@@ -87,9 +92,22 @@ function pesoACongelar(
   rollos: number,
   medido: PesoMedido | null | undefined,
   carretes: Map<string, number>,
+  guardado: PesoGuardado,
 ): PesoGuardado {
   if (rollos <= 0 || !medido || medido.pesoBalanza === null) return SIN_PESAR;
   if (medido.carreteTipoId === null) return { ...SIN_PESAR, pesoBalanza: medido.pesoBalanza };
+  // ⚠️ La MISMA medición (balanza y tipo idénticos a los guardados) conserva el
+  // `carretePeso` y los `gramos` que ya estaban: el catálogo se vuelve a leer SOLO
+  // si la medición cambió de verdad. Es el flujo normal —corregir un mes es
+  // reabrirlo y re-cerrarlo, y el panel re-envía los pesos tal cual—, y sin esto
+  // cambiar el peso de un tipo de carrete movería meses ya cerrados.
+  if (
+    guardado.carretePeso !== null &&
+    guardado.pesoBalanza === medido.pesoBalanza &&
+    guardado.carreteTipoId === medido.carreteTipoId
+  ) {
+    return guardado;
+  }
   const carretePeso = carretes.get(medido.carreteTipoId);
   if (carretePeso === undefined) return { ...SIN_PESAR, pesoBalanza: medido.pesoBalanza };
   const neto = medido.pesoBalanza - carretePeso;
@@ -103,8 +121,17 @@ function pesoACongelar(
 
 /** Lo que se sabe con verdad de un mes antes de reabrirlo. */
 export interface AvisoDeReapertura {
-  /** Valor del inventario que el mes tiene congelado ahora (USD). */
-  valorCongelado: number;
+  /**
+   * Valor del inventario del mes ahora (USD). Lo que se congela es la MEDICIÓN
+   * (los gramos de cada rollo); el dinero SIEMPRE se deriva —regla central de
+   * este repo: nada guardado que pueda contradecir a sus partes—, de los gramos
+   * congelados más el promedio ponderado de las compras y los gramos del rollo.
+   * Esos últimos no se mueven por accidente: `rollGrams` no se puede corregir
+   * desde el panel (`MaterialCorrectionSchema` lo prohíbe a propósito, porque
+   * reescribiría el histórico). Un precio promedio sí cambia si se corrige una
+   * compra vieja.
+   */
+  valorDelMes: number;
   /** Rollos pesados que se desbloquean: al re-cerrar se congelan de nuevo. */
   rollosPesadosDesbloqueados: number;
 }
@@ -485,11 +512,11 @@ export class FilamentService {
           // Si la casilla ya no tiene rollos, no hay nada que conservar.
           const previo = previos.get(m.id);
           const inUse = c?.inUsePeso === undefined
-            ? conservado(partes.inUse, previo, 'inUse')
-            : pesoACongelar(partes.inUse, c.inUsePeso, carretes);
+            ? conservado(partes.inUse, guardadoDe(previo, 'inUse'))
+            : pesoACongelar(partes.inUse, c.inUsePeso, carretes, guardadoDe(previo, 'inUse'));
           const running = c?.runningPeso === undefined
-            ? conservado(partes.running, previo, 'running')
-            : pesoACongelar(partes.running, c.runningPeso, carretes);
+            ? conservado(partes.running, guardadoDe(previo, 'running'))
+            : pesoACongelar(partes.running, c.runningPeso, carretes, guardadoDe(previo, 'running'));
           const pesos = {
             inUsePesoBalanza: inUse.pesoBalanza,
             inUseCarreteTipoId: inUse.carreteTipoId,
@@ -585,7 +612,7 @@ export class FilamentService {
         };
       }),
     );
-    return { valorCongelado: valor.total, rollosPesadosDesbloqueados: pesadosDesbloqueados };
+    return { valorDelMes: valor.total, rollosPesadosDesbloqueados: pesadosDesbloqueados };
   }
 
   /** El mes cerrado más reciente (`'AAAA-MM'`), o null si todavía no se cerró ninguno. */

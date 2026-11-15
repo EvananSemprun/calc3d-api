@@ -7,6 +7,7 @@ import { CounterpartiesService } from '../cash/counterparties.service';
 import { CashAccountsService } from '../cash/cash-accounts.service';
 import { GoalsService } from '../goals/goals.module';
 import { LoansService } from '../loans/loans.module';
+import { FilamentService } from '../filament/filament.service';
 
 /**
  * Auditoría multi-tenant: cada lectura por id DEBE filtrar también por
@@ -470,5 +471,40 @@ describe('Aislamiento multi-tenant — Préstamos', () => {
     const l = await new LoansService(p as never, cash as never, facturas as never).create(OTHER, nuevo);
 
     expect(l.id).toBe('l1');
+  });
+});
+
+describe('Aislamiento multi-tenant — tipos de carrete del cierre', () => {
+  const FECHA = new Date('2026-09-02T12:00:00Z');
+  const tipoDeOtra = { id: 'tB', organizationId: OTHER, gramos: 300 };
+  // Se comporta como Postgres: un `where` sin la organización devolvería el tipo de más.
+  const montar = () => {
+    const prisma: any = {
+      stockMonth: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn() },
+      material: { findMany: jest.fn(({ where }: any) => [{ id: where.organizationId === OTHER ? 'mB' : 'mA', name: 'x' }]) },
+      tipoDeCarrete: {
+        findMany: jest.fn(({ where }: any) =>
+          [tipoDeOtra].filter((t) => (!where.organizationId || t.organizationId === where.organizationId) && where.id.in.includes(t.id)),
+        ),
+      },
+      stockCount: { findMany: jest.fn().mockResolvedValue([]), upsert: jest.fn() },
+    };
+    prisma.$transaction = jest.fn((cb: any) => cb(prisma));
+    return prisma;
+  };
+  const dto = (materialId: string) =>
+    ({ month: '2026-08', counts: [{ materialId, inUse: 1, inUsePeso: { pesoBalanza: 700, carreteTipoId: 'tB' } }] }) as any;
+
+  it('FilamentService.closeMonth NO deja usar el tipo de carrete de otra organización', async () => {
+    const prisma = montar();
+    await expect(new FilamentService(prisma).closeMonth(ORG, dto('mA'), FECHA)).rejects.toThrow(NotFoundException);
+    expect(prisma.tipoDeCarrete.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ organizationId: ORG }) }));
+    expect(prisma.stockCount.upsert).not.toHaveBeenCalled();
+  });
+
+  it('…y el mismo tipo SÍ se usa desde su propia organización (el hermano alcanzable)', async () => {
+    const prisma = montar();
+    await new FilamentService(prisma).closeMonth(OTHER, dto('mB'), FECHA);
+    expect(prisma.stockCount.upsert).toHaveBeenCalled();
   });
 });

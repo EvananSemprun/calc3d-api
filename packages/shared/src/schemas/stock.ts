@@ -112,6 +112,8 @@ export const TipoDeCarreteSchema = z.object({
 });
 export type TipoDeCarrete = z.infer<typeof TipoDeCarreteSchema>;
 
+const PESO_BALANZA_MAXIMO = 1_000_000;
+
 /**
  * Lo que el dueño MIDIÓ de un rollo empezado: la balanza y el tipo de carrete.
  * Es lo único que viaja: el peso del carrete lo copia el SERVIDOR del catálogo
@@ -120,7 +122,9 @@ export type TipoDeCarrete = z.infer<typeof TipoDeCarreteSchema>;
  * Sin tipo de carrete NO hay peso utilizable: el rollo cuenta como sin pesar.
  */
 export const PesoMedidoSchema = z.object({
-  pesoBalanza: z.number().int().min(0).nullable(),
+  // Tope: la columna es Int de 32 bits y un valor enorme sería un 500 que revierte.
+  // 1.000.000 g (una tonelada) está muy por encima de cualquier balanza real.
+  pesoBalanza: z.number().int().min(0).max(PESO_BALANZA_MAXIMO, 'La balanza no puede marcar más de 1.000.000 g').nullable(),
   carreteTipoId: z.string().min(1).nullable(),
 });
 export type PesoMedido = z.infer<typeof PesoMedidoSchema>;
