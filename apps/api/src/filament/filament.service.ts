@@ -402,13 +402,22 @@ export class FilamentService {
       actual.map((c) => {
         const m = fichaPorId.get(c.materialId);
         return {
+          materialId: c.materialId,
           sealed: c.sealed,
-          inUse: c.inUse,
-          running: c.running,
-          // El precio de la ÚLTIMA compra, y SOLO si alguna vez se compró:
-          // `rollPrice` existe aunque la ficha se haya dado de alta a mano,
-          // y valorar con un precio que nadie pagó es inventar plata.
-          lastRollPrice: m && algunaVezCompradas.has(m.id) ? Number(m.rollPrice) : null,
+          // Las columnas del peso todavía no existen (llegan en la Tarea 3), así
+          // que HOY todo rollo empezado está sin pesar: vale 0 y cuenta en el
+          // aviso. Es la decisión del dueño: «solo los rollos sin abrir».
+          abiertosSinPesar: c.inUse + c.running,
+          pesados: [],
+          // ⚠️ `rollPrice` es el precio de la ÚLTIMA compra, NO el promedio
+          // ponderado, aunque el campo se llame `promedioDelRollo`. Se mantiene
+          // así a propósito para preservar el número de hoy; el PMP real lo
+          // cablea la Tarea 7, que es la que tiene la lista de compras.
+          // Y SOLO si alguna vez se compró: `rollPrice` existe aunque la ficha
+          // se haya dado de alta a mano, y valorar con un precio que nadie pagó
+          // es inventar plata («un default no es un dato»).
+          promedioDelRollo: m && algunaVezCompradas.has(m.id) ? Number(m.rollPrice) : null,
+          gramosDelRollo: Number(m?.rollGrams ?? 0),
         };
       }),
     );

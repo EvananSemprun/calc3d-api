@@ -1330,9 +1330,9 @@ describe('Valor del inventario', () => {
       Promise.resolve(
         where.month.getTime() === AGO.getTime()
           ? [
-              // m1 a $20: 1 sellado (20) + 2 en uso (20) = 40
+              // m1 a $20: 1 sellado (20) + 2 en uso (sin pesar: 0)
               { materialId: 'm1', sealed: 1, inUse: 2, running: 0, needsBrandCheck: false },
-              // m2 a $22: 4 por acabarse = 11
+              // m2 a $22: 4 por acabarse (sin pesar: 0)
               { materialId: 'm2', sealed: 0, inUse: 0, running: 4, needsBrandCheck: false },
             ]
           : [],
@@ -1343,11 +1343,10 @@ describe('Valor del inventario', () => {
 
     expect(r.valor).toEqual({
       sellados: 20,
-      enUso: 20,
-      porAcabarse: 11,
-      total: 51,
-      piso: 20,
-      techo: 20 + 40 + 88,
+      abiertosPesados: 0,
+      total: 20,
+      // Los 2 en uso + los 4 por acabarse: sin balanza no hay dato, valen 0.
+      rollosSinPesar: 6,
       sinPrecio: 0,
     });
   });
@@ -1365,7 +1364,7 @@ describe('Valor del inventario', () => {
     const r = await service(prisma).summary(ORG, '2026-08');
 
     expect(r.valor.total).toBe(0);
-    expect(r.valor.techo).toBe(0);
+    expect(r.valor.rollosSinPesar).toBe(0);
   });
 
   // ⚠️ "Un default no es un dato": `rollPrice` existe en la ficha aunque nunca
