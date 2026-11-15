@@ -56,6 +56,18 @@ interface PesoGuardado {
 
 const SIN_PESAR: PesoGuardado = { pesoBalanza: null, carreteTipoId: null, carretePeso: null, gramos: null };
 
+/** El peso que una casilla ya tenía guardado, tal cual (nada se recalcula contra el catálogo). */
+function conservado(rollos: number, previo: CountRow | undefined, casilla: 'inUse' | 'running'): PesoGuardado {
+  if (rollos <= 0 || !previo) return SIN_PESAR;
+  const p = previo as unknown as Record<string, number | string | null | undefined>;
+  return {
+    pesoBalanza: (p[`${casilla}PesoBalanza`] as number | null | undefined) ?? null,
+    carreteTipoId: (p[`${casilla}CarreteTipoId`] as string | null | undefined) ?? null,
+    carretePeso: (p[`${casilla}CarretePeso`] as number | null | undefined) ?? null,
+    gramos: (p[`${casilla}Gramos`] as number | null | undefined) ?? null,
+  };
+}
+
 /**
  * Qué se congela de UNA casilla abierta al cerrar (decisión 10).
  *
@@ -452,6 +464,9 @@ export class FilamentService {
           }
         }
 
+        const previos = new Map(
+          ((await tx.stockCount.findMany({ where: { organizationId, month } })) as unknown as CountRow[]).map((p) => [p.materialId, p]),
+        );
         const porFicha = new Map(dto.counts.map((c) => [c.materialId, c]));
         for (const m of materiales) {
           const c = porFicha.get(m.id);
@@ -459,8 +474,22 @@ export class FilamentService {
           // ⚠️ CONGELAR (decisión 10): el peso del carrete se copia del catálogo
           // AHORA y queda guardado. Nunca se vuelve a leer del tipo: si el tipo
           // se corrige mañana, este mes no se mueve un gramo.
-          const inUse = pesoACongelar(partes.inUse, c?.inUsePeso, carretes);
-          const running = pesoACongelar(partes.running, c?.runningPeso, carretes);
+          //
+          // ⚠️ UN PESO QUE NO VIENE SE CONSERVA; borrarlo es EXPLÍCITO (`null`).
+          // La asimetría con los conteos es DELIBERADA y no se «unifica»: un conteo
+          // perdido se vuelve a tipear mirando el estante; un peso perdido exige
+          // volver a poner el rollo en la balanza EN EL MISMO ESTADO, y si ya se
+          // consumió un poco ese dato no se puede reconstruir nunca. Por eso, al
+          // re-cerrar, una casilla cuyo peso no vino (`undefined`) queda como estaba
+          // (con su `carretePeso` congelado) y solo `null` / `pesoBalanza: null` lo limpia.
+          // Si la casilla ya no tiene rollos, no hay nada que conservar.
+          const previo = previos.get(m.id);
+          const inUse = c?.inUsePeso === undefined
+            ? conservado(partes.inUse, previo, 'inUse')
+            : pesoACongelar(partes.inUse, c.inUsePeso, carretes);
+          const running = c?.runningPeso === undefined
+            ? conservado(partes.running, previo, 'running')
+            : pesoACongelar(partes.running, c.runningPeso, carretes);
           const pesos = {
             inUsePesoBalanza: inUse.pesoBalanza,
             inUseCarreteTipoId: inUse.carreteTipoId,
@@ -615,9 +644,11 @@ export class FilamentService {
         return {
           materialId: c.materialId,
           sealed: c.sealed,
-          // Las columnas del peso todavía no existen (llegan en la Tarea 3), así
-          // que HOY todo rollo empezado está sin pesar: vale 0 y cuenta en el
-          // aviso. Es la decisión del dueño: «solo los rollos sin abrir».
+          // ⚠️ Este lector TODAVÍA pasa `pesados: []`: hoy todo rollo empezado
+          // vale 0 acá, aunque el cierre ya congela sus gramos. La Tarea 7 lo
+          // cambia por los gramos congelados y el promedio ponderado; hasta
+          // entonces este `valor` NO refleja lo pesado (sí lo hace
+          // `rollosSinPesar` de `monthStatus`).
           abiertosSinPesar: c.inUse + c.running,
           pesados: [],
           // ⚠️ `rollPrice` es el precio de la ÚLTIMA compra, NO el promedio

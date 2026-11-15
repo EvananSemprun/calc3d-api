@@ -361,3 +361,67 @@ describe('Unir fichas después de cerrar (comportamiento MEDIDO, no una garantí
     expect(reabierto.avisoDeImpacto.valorCongelado).toBe(7.5);
   });
 });
+
+describe('Re-cerrar un mes no borra un peso en silencio', () => {
+  /**
+   * ⚠️ La asimetría con los conteos es DELIBERADA. Un conteo perdido se vuelve a
+   * tipear mirando el estante; un peso perdido exige volver a poner el rollo en la
+   * balanza en el mismo estado, y si ya se consumió un poco ese dato no se puede
+   * reconstruir nunca. Por eso: peso que no viene = se conserva; borrarlo es
+   * explícito (`null` o `pesoBalanza: null`).
+   */
+  const pesado = () =>
+    cierre([{ materialId: 'm1', inUse: 1, inUsePeso: { pesoBalanza: 700, carreteTipoId: 't1' } }]);
+  const base = () => fake({ compras: [compra('e1', 'm1', 2, 40, '2026-08-10')] });
+
+  it('reabrir y re-cerrar SIN mandar pesos los conserva, y el valor del mes no se mueve', async () => {
+    const { servicio, conteos, tipos } = base();
+    await servicio.closeMonth(ORG, pesado(), AL_CIERRE);
+    // 500 g × $20 por rollo de 1000 g = $10,00, clavado.
+    expect((await servicio.reopenMonth(ORG, { month: '2026-08' }, AL_CIERRE)).avisoDeImpacto.valorCongelado).toBe(10);
+
+    tipos[0].gramos = 999; // y el catálogo cambió mientras tanto
+    await servicio.closeMonth(ORG, cierre([{ materialId: 'm1', inUse: 1 }]), AL_CIERRE);
+
+    expect(conteoDe(conteos, 'm1')).toMatchObject({
+      inUsePesoBalanza: 700,
+      inUseCarreteTipoId: 't1',
+      inUseCarretePeso: 200,
+      inUseGramos: 500,
+    });
+    expect((await servicio.reopenMonth(ORG, { month: '2026-08' }, AL_CIERRE)).avisoDeImpacto.valorCongelado).toBe(10);
+  });
+
+  it('mandar el peso en null (o pesoBalanza: null) SÍ lo limpia, con su carretePeso y gramos', async () => {
+    for (const vacio of [null, { pesoBalanza: null, carreteTipoId: 't1' }]) {
+      const { servicio, conteos } = base();
+      await servicio.closeMonth(ORG, pesado(), AL_CIERRE);
+      await servicio.reopenMonth(ORG, { month: '2026-08' }, AL_CIERRE);
+
+      const estado = await servicio.closeMonth(ORG, cierre([{ materialId: 'm1', inUse: 1, inUsePeso: vacio }]), AL_CIERRE);
+
+      expect(conteoDe(conteos, 'm1')).toMatchObject({
+        inUsePesoBalanza: null,
+        inUseCarreteTipoId: null,
+        inUseCarretePeso: null,
+        inUseGramos: null,
+      });
+      expect(estado.rollosSinPesar).toBe(1);
+    }
+  });
+
+  it('corregir una balanza sobrescribe la anterior y vuelve a congelar carretePeso y gramos', async () => {
+    const { servicio, conteos, tipos } = base();
+    await servicio.closeMonth(ORG, pesado(), AL_CIERRE);
+    await servicio.reopenMonth(ORG, { month: '2026-08' }, AL_CIERRE);
+    tipos[0].gramos = 250;
+
+    await servicio.closeMonth(
+      ORG,
+      cierre([{ materialId: 'm1', inUse: 1, inUsePeso: { pesoBalanza: 800, carreteTipoId: 't1' } }]),
+      AL_CIERRE,
+    );
+
+    expect(conteoDe(conteos, 'm1')).toMatchObject({ inUsePesoBalanza: 800, inUseCarretePeso: 250, inUseGramos: 550 });
+  });
+});
