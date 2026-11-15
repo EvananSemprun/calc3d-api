@@ -53,9 +53,14 @@ const inventarioDe = (m: MesDeInventario) =>
  * - Los huecos del calendario NO se rellenan con ceros: si falta un mes (no se
  *   hizo conteo), el «anterior» es el último cierre que existe. Inventar un mes
  *   en 0 daría un consumo gigante seguido de uno negativo.
- * - El ajuste solo mira las claves que están en LOS DOS meses. Una ficha unida
- *   a otra deja de existir y su clave desaparece: contarla en un solo lado
- *   inventaría un pico de consumo que nunca ocurrió.
+ * - El ajuste solo mira las claves que están en LOS DOS meses: una medición que
+ *   no existe en uno de ellos no se puede comparar, así que no genera ajuste.
+ *   Ojo, esto NO es lo que protege de un pico de consumo al unir fichas: eso lo
+ *   garantiza una pieza de FUERA, `unir` en `apps/api/src/materials/
+ *   materials.service.ts`, que suma los conteos de TODOS los meses (también los
+ *   pasados) y borra la ficha absorbida, así que su clave desaparece de los dos
+ *   meses y el mes anterior queda reescrito. Si algún día `unir` dejara de
+ *   reescribir el pasado, este razonamiento se cae y hay que mirar allá.
  */
 export function consumoPorMes(meses: MesDeInventario[]): ConsumoDelMes[] {
   const ordenados = [...meses].sort((a, b) => (a.mes < b.mes ? -1 : a.mes > b.mes ? 1 : 0));

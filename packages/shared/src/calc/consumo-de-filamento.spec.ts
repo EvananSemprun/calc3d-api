@@ -45,13 +45,37 @@ describe('consumoPorMes', () => {
     expect(r[0].consumo).toBe(200 - 170);
   });
 
-  it('un rollo cuya clave desaparece (su ficha se unió a otra) no genera ajuste', () => {
+  // Una medición que no existe en uno de los dos meses no se puede comparar, así
+  // que no genera ajuste. Esto NO evita un pico por unir fichas: eso lo garantiza
+  // `unir` (apps/api/src/materials/materials.service.ts), que reescribe también
+  // el mes anterior sumando los conteos. Si esa garantía cae, mirar allá.
+  it('una clave que no está en los dos meses no genera ajuste', () => {
     const r = consumoPorMes([
       mes('2026-10', 0, 100, [rollo('a:inUse', 12, true), rollo('b:inUse', 5, true)]),
       mes('2026-11', 0, 90, [rollo('b:inUse', 5, true)]),
     ]);
     expect(r[1].ajuste).toBe(0);
     expect(r[1].consumo).toBe(117 - 95);
+  });
+
+  it('una ficha se une el mismo mes en que otra cambia de medición: solo cuenta la que cambió', () => {
+    const r = consumoPorMes([
+      mes('2026-10', 0, 100, [rollo('a:inUse', 12, true), rollo('b:inUse', 0, false)]),
+      mes('2026-11', 0, 90, [rollo('b:inUse', 5, true)]),
+    ]);
+    // b aparece +5; a (pesado, desaparece) no resta nada.
+    expect(r[1].ajuste).toBe(5);
+    expect(r[1].consumo).toBe(112 - 95 + 5);
+  });
+
+  it('alternancia pesado → sin pesar → pesado: el ajuste es por pares (+v, −v, +v)', () => {
+    const r = consumoPorMes([
+      mes('2026-09', 0, 100, [rollo('a:inUse', 0, false)]),
+      mes('2026-10', 0, 100, [rollo('a:inUse', 8, true)]),
+      mes('2026-11', 0, 100, [rollo('a:inUse', 0, false)]),
+      mes('2026-12', 0, 100, [rollo('a:inUse', 6, true)]),
+    ]);
+    expect(r.map((x) => x.ajuste)).toEqual([0, 8, -8, 6]);
   });
 
   it('con un mes sin conteo en el medio, el siguiente parte del último cierre anterior, no de 0', () => {
