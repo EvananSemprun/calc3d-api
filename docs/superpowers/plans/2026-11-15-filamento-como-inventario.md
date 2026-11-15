@@ -366,7 +366,14 @@ class ConsumoService {
 ```ts
 it('la ganancia acumulada sube exactamente el inventario de hoy', …)
 it('agosto $1.253,00 · septiembre $55,00 · octubre $99,44, y noviembre abierto $0,00', …)
-it('la suma de los consumos es compras totales menos el inventario de hoy', …)  // la igualdad que no caduca
+it('la suma de los consumos es compras − inventario final + Σ ajustes', …)
+// ⚠️ CORREGIDO EL 15/11: NO es «la igualdad que no caduca» — caduca. Los
+// términos de inventario se telescopian y dejan `+ Σ ajustes`, así que sin ese
+// término solo se cumple mientras ningún rollo cambie de estado de medición
+// (hoy, que no hay ninguno pesado). Lo encontró la Tarea 2 al implementarla, y
+// la decisión 9 del spec ya lo anticipaba. El Σ ajustes del test se calcula
+// desde las ENTRADAS: leerlo de la salida haría que un signo invertido cumpla
+// la igualdad igual. Ver `consumo-de-filamento.spec.ts`, que ya lo fija así.
 it('Caja no cambia: datos-de-caja devuelve lo mismo antes y después', …)
 ```
 

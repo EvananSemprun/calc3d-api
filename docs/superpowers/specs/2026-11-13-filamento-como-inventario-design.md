@@ -361,6 +361,26 @@ sin abrir**:
 - Los tres consumos suman **$1.407,44**, que es `1.863,91 − 456,47` (compras
   totales menos lo que hay hoy en el estante: octubre $186,47 + noviembre
   $270,00). **Si esa igualdad no da, la regla está mal.**
+  ⚠️ **CORRECCIÓN DEL 15/11: la igualdad lleva un término más, y este documento
+  se contradecía a sí mismo.** La identidad completa es
+
+  ```
+  Σ consumos = compras totales − inventario final + Σ ajustes
+  ```
+
+  Los términos de inventario se telescopian y dejan **`+ Σ ajustes`**; el
+  párrafo original lo omitía. Se cumple sin ese término **solo cuando ningún
+  rollo cambia de estado de medición**, que es exactamente el caso de los
+  números de arriba: hoy no hay un solo rollo pesado, así que Σ ajustes = 0 y
+  **las tres cifras medidas siguen valiendo**.
+  Lo que NO vale es llamarla «la igualdad que no caduca»: caduca en cuanto el
+  dueño empiece a pesar, o sea en cuanto las tareas 4 a 6 le den la casilla.
+  La **decisión 9 de este mismo documento ya lo decía** («el cambio de método
+  es un término PERMANENTE, no una línea de noviembre») y esta prueba de
+  aceptación no lo había propagado. Lo encontró la Tarea 2 al implementarla.
+  **Lo que hay que fijar en los tests es la identidad con el término**, y el
+  Σ ajustes se calcula desde las ENTRADAS: leerlo de la salida haría que un
+  signo invertido cumpliera la igualdad igual.
 - **Ganancia acumulada: −$17,97 → +$438,50.**
 - **Caja: sin un centavo de diferencia.** Es el control que prueba que no se
   rompió lo que no se quería tocar.
