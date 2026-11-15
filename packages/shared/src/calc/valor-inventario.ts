@@ -43,6 +43,10 @@ export interface CompraParaPromedio {
  * - `quantity` nula o `<= 0`: no se sabe a cuántos rollos corresponde ese
  *   monto, y sumarlo inflaría el costo por rollo (o dividiría por cero).
  *
+ * `hasta` es un límite EXCLUSIVO (`date < hasta`): quien quiera todo un mes
+ * pasa el día 1 del mes SIGUIENTE; con el último día del mes pierde las
+ * compras de ese día.
+ *
  * Una ficha sin ninguna compra válida NO aparece en el mapa: «no hay promedio»
  * no es «vale 0».
  */
@@ -117,10 +121,20 @@ export function valorDelInventario(fichas: FichaValorizable[]): ValorDelInventar
 
     for (const r of f.pesados) {
       const neto = D(r.pesoEnBalanza).minus(r.pesoDelCarrete);
-      // Una balanza por debajo del carrete, o un rollo sin gramos de referencia,
-      // no es un rollo vacío ni uno medido: es un dato roto. Se trata como SIN
-      // PESAR (vale 0 y se avisa); recortar a 0 con un máximo lo daría por bien
-      // medido y el dueño nunca vería el aviso.
+      // TRES casos, y cada uno tiene su test:
+      // 1. Neto NEGATIVO (balanza por debajo del carrete) o `gramosDelRollo <= 0`:
+      //    dato ROTO. No es un rollo vacío ni uno medido; se trata como SIN PESAR
+      //    (vale 0 y se avisa). Recortar con un máximo lo daría por bien medido y
+      //    el dueño nunca vería el aviso.
+      // 2. Neto EXACTAMENTE 0: es un DATO, no una ausencia. Un carrete
+      //    legítimamente vacío vale 0 y está medido; si contara como sin pesar, el
+      //    aviso sonaría para siempre con todo bien y el dueño no podría limpiarlo.
+      //    El riesgo (tipear el peso del carrete en la casilla de la balanza) se
+      //    ataja en la pantalla, donde está quien tipea (Tarea 6), no acá.
+      // 3. Neto MAYOR que `gramosDelRollo`: NO se recorta. Vale lo que pesa
+      //    (recortar sería estimar, y hay rollos reales de 1,02 kg); el aviso de
+      //    «peso mayor que rollo lleno + carrete» lo emite el cierre (Tarea 4).
+      //    No «arreglar» el recorte aquí.
       if (neto.isNegative() || !(f.gramosDelRollo > 0)) {
         rollosSinPesar += 1;
         continue;

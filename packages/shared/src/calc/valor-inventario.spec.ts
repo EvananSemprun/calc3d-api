@@ -130,4 +130,23 @@ describe('valorDelInventario', () => {
     expect(v.total).toBe(0);
     expect(v.rollosSinPesar).toBe(1);
   });
+
+  it('neto exactamente 0: el rollo está medido y vacío, vale 0 y NO cuenta como sin pesar', () => {
+    const v = valorDelInventario([
+      ficha({ pesados: [{ pesoEnBalanza: 250, pesoDelCarrete: 250 }] }),
+    ]);
+    expect(v.abiertosPesados).toBe(0);
+    expect(v.total).toBe(0);
+    expect(v.rollosSinPesar).toBe(0);
+  });
+
+  it('neto mayor que gramosDelRollo: no se recorta, vale más que un sellado y no cuenta como sin pesar', () => {
+    // 1270 − 250 = 1020 g de 1000 a $20 = $20,40 (un sellado valdría $20)
+    const v = valorDelInventario([
+      ficha({ pesados: [{ pesoEnBalanza: 1270, pesoDelCarrete: 250 }] }),
+    ]);
+    expect(v.abiertosPesados).toBe(20.4);
+    expect(v.total).toBe(20.4);
+    expect(v.rollosSinPesar).toBe(0);
+  });
 });
