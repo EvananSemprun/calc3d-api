@@ -39,9 +39,11 @@ interface CountRow {
   running: number;
   needsBrandCheck: boolean;
   inUsePesoBalanza?: number | null;
+  inUseCarreteTipoId?: string | null;
   inUseCarretePeso?: number | null;
   inUseGramos?: number | null;
   runningPesoBalanza?: number | null;
+  runningCarreteTipoId?: string | null;
   runningCarretePeso?: number | null;
   runningGramos?: number | null;
 }
@@ -352,6 +354,10 @@ export class FilamentService {
         exhausted:
           previoCerrado && (!ant || stockTotal(ant) === 0) && !recibidos[m.id] && stockTotal(partes) === 0,
         previous: ant ? { sealed: ant.sealed, inUse: ant.inUse, running: ant.running } : null,
+        // El carrete que se eligió el mes pasado, de la MISMA fila `ant`: se ofrece, no se impone.
+        carretesPrevios: ant
+          ? { inUse: ant.inUseCarreteTipoId ?? null, running: ant.runningCarreteTipoId ?? null }
+          : null,
         // Lo que ENTRÓ este mes, para OFRECERLO al contar. `null` y no 0 sin
         // recepciones: "no sé" y "cero" no son lo mismo (ver el contrato).
         received: recibidos[m.id] ?? null,

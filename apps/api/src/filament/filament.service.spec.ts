@@ -320,6 +320,43 @@ describe('Conteo de stock — fichas que se acabaron el mes anterior', () => {
     expect(filas.every((f) => f.previous === null)).toBe(true);
   });
 
+  describe('carretesPrevios: el carrete que se eligió el mes pasado', () => {
+    /** Agosto con m1 pesada en las DOS casillas, m2 con una sola, y m3 fuera del conteo. */
+    function agostoPesado(opts: { agostoCerrado?: boolean } = {}) {
+      const prisma = conAgostoCerrado(opts);
+      prisma.stockCount.findMany.mockImplementation(async ({ where }: { where: { month: Date } }) =>
+        where.month.getTime() === AGO.getTime()
+          ? [
+              { materialId: 'm1', sealed: 0, inUse: 1, running: 1, needsBrandCheck: false, inUseCarreteTipoId: 'c-a', runningCarreteTipoId: 'c-b' },
+              { materialId: 'm2', sealed: 1, inUse: 1, running: 0, needsBrandCheck: false, inUseCarreteTipoId: 'c-a', runningCarreteTipoId: null },
+            ]
+          : [],
+      );
+      return prisma;
+    }
+    const por = (filas: { materialId: string; carretesPrevios: unknown }[]) =>
+      Object.fromEntries(filas.map((f) => [f.materialId, f.carretesPrevios]));
+
+    it('trae el tipo elegido en cada casilla; una casilla que no se pesó viene null', async () => {
+      const filas = await service(agostoPesado()).stock(ORG, '2026-09');
+      expect(por(filas)).toEqual({
+        m1: { inUse: 'c-a', running: 'c-b' },
+        m2: { inUse: 'c-a', running: null },
+        m3: null, // no estaba en el conteo de agosto
+      });
+    });
+
+    it('con el mes anterior SIN cerrar no ofrece nada (no hay dato final)', async () => {
+      const filas = await service(agostoPesado({ agostoCerrado: false })).stock(ORG, '2026-09');
+      expect(filas.every((f) => f.carretesPrevios === null)).toBe(true);
+    });
+
+    it('un mes anterior cerrado SIN pesos (todo anterior a la fase) da null por casilla, no undefined', async () => {
+      const filas = await service(conAgostoCerrado()).stock(ORG, '2026-09');
+      expect(por(filas).m2).toEqual({ inUse: null, running: null });
+    });
+  });
+
   it('no esconde una ficha que ya tiene rollos anotados este mes', async () => {
     const prisma = conAgostoCerrado();
     const agosto = await prisma.stockCount.findMany({ where: { month: AGO } });
