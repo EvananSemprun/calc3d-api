@@ -1,25 +1,5 @@
-import {
-  Body,
-  ConflictException,
-  Controller,
-  Delete,
-  Get,
-  Injectable,
-  NotFoundException,
-  Param,
-  Patch,
-  Post,
-  UseGuards,
-} from '@nestjs/common';
-import {
-  TipoDeCarreteCreateSchema,
-  TipoDeCarreteUpdateSchema,
-  type TipoDeCarreteCreate,
-  type TipoDeCarreteUpdate,
-} from '@calc3d/shared';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { CurrentUser, type AuthUser } from '../common/auth-user';
-import { ZodValidationPipe } from '../common/zod-validation.pipe';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import type { TipoDeCarreteCreate, TipoDeCarreteUpdate } from '@calc3d/shared';
 import { PrismaService } from '../prisma/prisma.service';
 
 /** Lo único que sale: la forma del contrato `TipoDeCarreteSchema`. */
@@ -106,45 +86,12 @@ export class TiposDeCarreteService {
       // No hay «desactivar» en este modelo: la salida real es renombrarlo.
       throw new ConflictException(
         `«${tipo.nombre}» lo usan ${usos} pesaje(s) de cierres de mes (${enUso} como rollo en uso, ` +
-          `${porTerminarse} como rollo por terminarse). No se borra porque esos meses quedarían sin poder ` +
+          `${porTerminarse} como rollo por acabarse). No se borra porque esos meses quedarían sin poder ` +
           `explicar de dónde salió el peso del carrete. Si el nombre ya no te sirve, cámbialo desde editar.`,
       );
     }
 
     await this.prisma.tipoDeCarrete.delete({ where: { id } });
     return { ok: true };
-  }
-}
-
-@UseGuards(JwtAuthGuard)
-@Controller('settings/carretes')
-export class TiposDeCarreteController {
-  constructor(private readonly service: TiposDeCarreteService) {}
-
-  @Get()
-  list(@CurrentUser() user: AuthUser) {
-    return this.service.list(user.organizationId);
-  }
-
-  @Post()
-  create(
-    @CurrentUser() user: AuthUser,
-    @Body(new ZodValidationPipe(TipoDeCarreteCreateSchema)) dto: TipoDeCarreteCreate,
-  ) {
-    return this.service.create(user.organizationId, dto);
-  }
-
-  @Patch(':id')
-  update(
-    @CurrentUser() user: AuthUser,
-    @Param('id') id: string,
-    @Body(new ZodValidationPipe(TipoDeCarreteUpdateSchema)) dto: TipoDeCarreteUpdate,
-  ) {
-    return this.service.update(user.organizationId, id, dto);
-  }
-
-  @Delete(':id')
-  remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.service.remove(user.organizationId, id);
   }
 }

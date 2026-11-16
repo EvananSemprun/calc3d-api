@@ -155,7 +155,7 @@ describe('Tipos de carrete', () => {
         .catch((e) => e);
       expect(error.message).toContain('3 pesaje(s)');
       expect(error.message).toContain('2 como rollo en uso');
-      expect(error.message).toContain('1 como rollo por terminarse');
+      expect(error.message).toContain('1 como rollo por acabarse');
       expect(error.message.toLowerCase()).toContain('cámbialo');
       expect(error.message.toLowerCase()).not.toContain('desactiv');
     });
@@ -204,6 +204,18 @@ describe('Tipos de carrete', () => {
       expect(() => alta.transform({ nombre: '  ', gramos: 250 })).toThrow(BadRequestException);
       expect(() => alta.transform({ nombre: 'X', gramos: -1 })).toThrow(BadRequestException);
       expect(() => alta.transform({ nombre: 'X', gramos: 250.5 })).toThrow(BadRequestException);
+    });
+
+    it('pone tope al nombre: 80 letras', () => {
+      expect(() => alta.transform({ nombre: 'x'.repeat(81), gramos: 250 })).toThrow(BadRequestException);
+      expect(() => edicion.transform({ nombre: 'x'.repeat(81) })).toThrow(BadRequestException);
+      expect(alta.transform({ nombre: 'x'.repeat(80), gramos: 250 })).toBeTruthy();
+    });
+
+    it('pone tope al peso: el mismo techo que la balanza (1.000.000 g)', () => {
+      expect(() => alta.transform({ nombre: 'X', gramos: 1_000_001 })).toThrow(BadRequestException);
+      expect(() => edicion.transform({ gramos: 1_000_001 })).toThrow(BadRequestException);
+      expect(alta.transform({ nombre: 'X', gramos: 1_000_000 })).toBeTruthy();
     });
 
     it('el alta descarta un id que venga en el cuerpo; la edición acepta cambiar solo el peso', () => {
