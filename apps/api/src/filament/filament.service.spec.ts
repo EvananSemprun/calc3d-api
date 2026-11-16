@@ -1372,7 +1372,7 @@ describe('Valor del inventario', () => {
       },
     });
 
-  it('valora los rollos del mes cerrado con el precio de cada ficha', async () => {
+  it('valora los rollos del mes cerrado con el promedio ponderado de cada ficha', async () => {
     const prisma = conCompras(['m1', 'm2']);
     prisma.stockCount.findMany.mockImplementation(({ where }: { where: { month: Date } }) =>
       Promise.resolve(

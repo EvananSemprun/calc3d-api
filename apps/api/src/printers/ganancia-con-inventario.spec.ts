@@ -87,6 +87,16 @@ describe('recovery(): la ganancia acumulada con el filamento como inventario', (
     expect(r.freeCapital).toBe(310);
   });
 
+  it('un conteo con un dígito de más NO se esconde: recovery() publica el mes y por cuánto', async () => {
+    const r = await armar({ sellados: 40 }).servicio.recovery(ORG);
+
+    // La ganancia se infla (el consumo de octubre da −350): ese número es el que NO se puede mostrar sin la alarma.
+    expect(r.accumulatedProfit).toBeGreaterThan(810);
+    expect(r.mesesConConsumoNegativo).toEqual([{ mes: '2026-10', consumo: -350 }]);
+    // El hermano: con el conteo bien, la lista viene vacía.
+    expect((await armar().servicio.recovery(ORG)).mesesConConsumoNegativo).toEqual([]);
+  });
+
   it('sin ningún conteo cerrado, todo el filamento comprado es estante', async () => {
     const { base, servicio } = armar();
     base.estado().stockMonth.length = 0;

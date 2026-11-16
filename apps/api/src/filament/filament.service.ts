@@ -617,6 +617,8 @@ export class FilamentService {
         const pesados = [
           { rollos: c.inUse, balanza: c.inUsePesoBalanza, carrete: c.inUseCarretePeso, gramos: c.inUseGramos },
           { rollos: c.running, balanza: c.runningPesoBalanza, carrete: c.runningCarretePeso, gramos: c.runningGramos },
+        // `gramos != null` ya implica balanza y carrete: `pesoACongelar` escribe `gramos = balanza − carrete`
+        // y solo cuando tiene el peso del carrete. Es el MISMO filtro que usa `summary()` (con gramos, carrete 0).
         ].filter((x) => x.rollos > 0 && x.gramos != null && x.balanza != null && x.carrete != null);
         pesadosDesbloqueados += pesados.length;
         return {
@@ -653,13 +655,12 @@ export class FilamentService {
   /** Totales del mes, consumo contra el mes anterior y qué reponer. */
   async summary(organizationId: string, month: string): Promise<FilamentSummary> {
     const anterior = previousMonth(month);
-    const [materiales, actualGuardado, previoGuardado, comprados, historico, cerrado, previoCerrado, comprasDelPromedio] =
+    const [materiales, actualGuardado, previoGuardado, comprados, cerrado, previoCerrado, comprasDelPromedio] =
       await Promise.all([
         this.prisma.material.findMany({ where: { organizationId } }),
         this.countsOf(organizationId, month),
         this.countsOf(organizationId, anterior),
         this.purchasedInMonth(organizationId, month),
-        this.purchasedUpTo(organizationId, month),
         this.isClosed(organizationId, month),
         this.isClosed(organizationId, anterior),
         this.comprasHasta(organizationId, month),
@@ -685,7 +686,7 @@ export class FilamentService {
         status: m.status as MaterialStatus,
       })),
       Object.fromEntries(actual.map((c) => [c.materialId, c])),
-      historico,
+      rollosPorFicha(comprasDelPromedio),
     );
 
     // Cuánto vale lo que queda. `actual` ya viene vacío si el mes está
@@ -751,24 +752,14 @@ export class FilamentService {
   }
 
   /**
-   * Rollos comprados de cada ficha HASTA EL CIERRE del mes (todo lo anterior
-   * incluido): con eso se decide qué colores son "los que más se compran" a esa
-   * fecha. Mirar un mes de agosto con compras de octubre sería hacer trampa.
-   */
-  private async purchasedUpTo(organizationId: string, month: string): Promise<Record<string, number>> {
-    const compras = await this.comprasHasta(organizationId, month);
-    const porFicha: Record<string, number> = {};
-    for (const c of compras) {
-      porFicha[c.materialId] = (porFicha[c.materialId] ?? 0) + (c.quantity ?? 0);
-    }
-    return porFicha;
-  }
-
-  /**
    * Las compras de filamento (un `Expense` con `materialId`) hasta el cierre del
    * mes, con monto y fecha. UN solo camino: lo comparten los rollos comprados
-   * (`purchasedUpTo`) y el precio promedio con que se valúa el mes; con dos
+   * (`rollosPorFicha`, para la reposición «hasta el cierre del mes»: mirar agosto con compras de octubre sería hacer trampa) y el precio promedio con que se valúa el mes; con dos
    * consultas, el día que una cambie dirían cosas distintas de las mismas compras.
+   *
+   * ⚠️ NO filtra `isInvestment`, y `ConsumoService` SÍ. Es a propósito: acá se
+   * contesta «cuánto costaron los rollos» (promedio, reposición), allá «cuánto
+   * restarle al resultado». No se unifican: el filtro cambiaría la reposición por color.
    */
   private async comprasHasta(
     organizationId: string,
@@ -847,6 +838,13 @@ export class FilamentService {
     });
     return compras.reduce((s, c) => s + (c.quantity ?? 0), 0);
   }
+}
+
+/** Rollos comprados por ficha, de una lista de compras ya leída (la misma que valúa el mes: UNA consulta). */
+function rollosPorFicha(compras: { materialId: string; quantity: number | null }[]): Record<string, number> {
+  const porFicha: Record<string, number> = {};
+  for (const c of compras) porFicha[c.materialId] = (porFicha[c.materialId] ?? 0) + (c.quantity ?? 0);
+  return porFicha;
 }
 
 /** Las dos casillas de rollo empezado de una fila del conteo, con sus gramos congelados (null = sin pesar). */

@@ -22,6 +22,19 @@ export interface OpcionesDeConsumo {
   excluirMes?: string;
 }
 
+/** Un mes cuyo consumo dio NEGATIVO: casi seguro un error de conteo, no un hecho. */
+export interface MesConConsumoNegativo {
+  mes: string;
+  /** El consumo calculado (negativo). */
+  consumo: number;
+}
+
+export interface ConsumoEnRango {
+  consumo: number;
+  filamentoEnEstante: number;
+  mesesConConsumoNegativo: MesConConsumoNegativo[];
+}
+
 interface CompraDeFilamento {
   materialId: string;
   amount: number;
@@ -137,20 +150,32 @@ export class ConsumoService {
     desde: Date | null,
     hasta: Date | null,
     opciones: OpcionesDeConsumo = {},
-  ): Promise<{ consumo: number; filamentoEnEstante: number }> {
+  ): Promise<ConsumoEnRango> {
     const [meses, compras] = await Promise.all([
       this.mesesDeInventario(organizationId, opciones),
       this.comprasDeFilamento(organizationId),
     ]);
     // El tramo abierto (el último) nunca cuenta: no hay cierre del que deducir nada.
     const abierto = meses[meses.length - 1].mes;
-    const consumo = consumoPorMes(meses)
-      .filter((c) => c.mes !== abierto && estaEntero(c.mes, desde, hasta))
-      .reduce((s, c) => s.plus(c.consumo), D(0));
+    const adentro = consumoPorMes(meses).filter((c) => c.mes !== abierto && estaEntero(c.mes, desde, hasta));
+    const consumo = adentro.reduce((s, c) => s.plus(c.consumo), D(0));
+    // ⚠️ Dos convenciones de borde conviven, y las dos son a propósito:
+    // `sumaDeCompras` (por cierre) usa `< hasta` porque `hasta` es el día 1 del mes
+    // SIGUIENTE, un límite EXCLUSIVO; acá `hasta` es el último día que el
+    // llamador quiere ver, INCLUSIVO. Unificarlas corre una compra de día 1 de
+    // un mes al anterior.
     const comprado = compras
       .filter((c) => (desde === null || c.date >= desde) && (hasta === null || c.date <= hasta))
       .reduce((s, c) => s.plus(c.amount), D(0));
-    return { consumo: toMoney(consumo), filamentoEnEstante: toMoney(comprado.minus(consumo)) };
+    return {
+      consumo: toMoney(consumo),
+      filamentoEnEstante: toMoney(comprado.minus(consumo)),
+      // ⚠️ ALARMA, no tope. Un consumo negativo no existe: es un conteo mal
+      // tipeado (un dígito de más en los sellados) que de otro modo FABRICARÍA
+      // ganancia sin avisar. Recortarlo a 0 daría el dato malo por bueno y lo
+      // esconde; se publica el mes y por cuánto para que la pantalla lo diga.
+      mesesConConsumoNegativo: adentro.filter((c) => c.consumo < 0).map((c) => ({ mes: c.mes, consumo: c.consumo })),
+    };
   }
 
   /** Las compras de filamento: TODAS, de toda la historia. */

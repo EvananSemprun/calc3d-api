@@ -3,7 +3,7 @@ import { PrintersService } from './printers.module';
 
 /** Un inventario de filamento vacío: estos tests no miran el filamento. */
 const SIN_FILAMENTO_EN_ESTANTE = {
-  consumoEnRango: jest.fn().mockResolvedValue({ consumo: 0, filamentoEnEstante: 0 }),
+  consumoEnRango: jest.fn().mockResolvedValue({ consumo: 0, filamentoEnEstante: 0, mesesConConsumoNegativo: [] }),
 } as never;
 
 const ORG = 'org-A';

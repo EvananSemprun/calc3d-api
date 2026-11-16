@@ -87,7 +87,7 @@ describe('ReportsService.workbook — la hoja Deuda no recalcula el saldo', () =
       { list: async () => ({ months: [] }) } as never,
       { list: async () => prestamos } as never,
       {
-        recovery: async () => ({ accumulatedProfit: 0, filamentoEnEstante: 0, rows: [], freeCapital: 0 }),
+        recovery: async () => ({ accumulatedProfit: 0, filamentoEnEstante: 0, mesesConConsumoNegativo: [], rows: [], freeCapital: 0 }),
         usage: async () => ({
           printers: [],
           total: { jobs: 0, unmeasuredJobs: 0, printersWithoutReading: 0 },
@@ -191,7 +191,7 @@ describe('ReportsService.workbook — la hoja Stock mensual distingue los tres e
       { list: async () => ({ months: [] }) } as never,
       { list: async () => [] } as never,
       {
-        recovery: async () => ({ accumulatedProfit: 0, filamentoEnEstante: 0, rows: [], freeCapital: 0 }),
+        recovery: async () => ({ accumulatedProfit: 0, filamentoEnEstante: 0, mesesConConsumoNegativo: [], rows: [], freeCapital: 0 }),
         usage: async () => ({ printers: [], total: { jobs: 0, unmeasuredJobs: 0, printersWithoutReading: 0 } }),
       } as never,
       {
@@ -254,7 +254,7 @@ describe('Excel — hoja Resumen con el filamento como inventario', () => {
       { list: async () => ({ months: [] }) } as never,
       { list: async () => [] } as never,
       {
-        recovery: async () => ({ accumulatedProfit: 0, filamentoEnEstante, rows: [], freeCapital: 0 }),
+        recovery: async () => ({ accumulatedProfit: 0, filamentoEnEstante, mesesConConsumoNegativo: [], rows: [], freeCapital: 0 }),
         usage: async () => ({ printers: [], total: { jobs: 0, unmeasuredJobs: 0, printersWithoutReading: 0 } }),
       } as never,
       {

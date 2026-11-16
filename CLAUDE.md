@@ -2003,8 +2003,24 @@ en el repo web: se sobrescribe al sincronizar.
     cifra.
     - ⚠️ **Es una LECTURA: ninguna fila de `Expense` se reclasifica**, así que
       Caja y Deuda no se mueven (test `printers/ganancia-con-inventario.spec.ts`,
-      con el saldo clavado en 240). **Compra de filamento = `Expense` con
-      `materialId` e `isInvestment: false`.**
+      con el saldo clavado en 240).
+    - ⚠️ **«Compra de filamento» tiene DOS definiciones, a propósito.**
+      `ConsumoService` (consumo y lo que se le resta al resultado) usa `Expense`
+      con `materialId` e `isInvestment: false`. `comprasHasta` de
+      `filament.service.ts` (promedio ponderado, tarjeta, aviso de reabrir y
+      reposición por color) **no filtra `isInvestment`**: contesta «cuánto
+      costaron los rollos», no «cuánto restarle al resultado». **No se
+      unifican**: el filtro cambiaría también la reposición por color, que no es
+      de esta fase. **Consecuencia:** un rollo cargado como inversión entra en el
+      promedio y NO en el consumo, así que infla el inventario. Hoy es
+      inalcanzable desde el panel (el modal deriva `isInvestment` del tipo de
+      gasto), pero un import o un script lo abre.
+    - ⚠️ **Un conteo mal tipeado FABRICA ganancia** (un dígito de más en los
+      sellados da consumo negativo, gastos operativos negativos y una impresora
+      «ya pagada»). **No hay tope** (recortar a 0 da el dato malo por bueno):
+      `consumoEnRango` devuelve `mesesConConsumoNegativo` (mes y monto) y
+      `recovery()` lo publica para que la pantalla lo diga. Mutación: no
+      publicarlo tumba 1 test (2 si tampoco se calcula).
     - ⚠️ **«La ganancia sube el inventario de hoy» vale SOLO sin ajustes.** La
       identidad real: `ganancia_nueva = vieja + inventario de hoy − Σ ajustes`.
       Un rollo que pasa de sin pesar a pesado hace aparecer plata que no se

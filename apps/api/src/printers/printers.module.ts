@@ -163,7 +163,7 @@ export class PrintersService {
       ventas.reduce((s, v) => s + Number(v.amount), 0) +
         abonos.reduce((s, p) => s + Number(p.amount), 0),
     );
-    const { filamentoEnEstante } = await this.consumo.consumoEnRango(organizationId, null, null);
+    const { filamentoEnEstante, mesesConConsumoNegativo } = await this.consumo.consumoEnRango(organizationId, null, null);
     const operatingExpenses = round2(gastos.reduce((s, g) => s + Number(g.amount), 0) - filamentoEnEstante);
     const accumulatedProfit = round2(income - operatingExpenses);
 
@@ -181,6 +181,11 @@ export class PrintersService {
       operatingExpenses,
       /** Lo comprado que todavía no se consumió: ya está restado de `operatingExpenses`. */
       filamentoEnEstante,
+      /**
+       * ⚠️ Meses cuyo consumo dio NEGATIVO: un conteo mal tipeado fabrica ganancia
+       * sin avisar. Vacío = todo bien. La pantalla tiene que decirlo.
+       */
+      mesesConConsumoNegativo,
       accumulatedProfit,
       ...equipmentRecovery(
         accumulatedProfit,

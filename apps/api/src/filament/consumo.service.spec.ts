@@ -154,14 +154,14 @@ describe('ConsumoService.consumoEnRango', () => {
     const r = await servicio(escenarioDeInventario()).consumoEnRango(ORG, null, null, { ahora: AHORA });
 
     // 70 + 10 + 10. Lo comprado: 160, de los que 90 se consumieron.
-    expect(r).toEqual({ consumo: 90, filamentoEnEstante: 70 });
+    expect(r).toEqual({ consumo: 90, filamentoEnEstante: 70, mesesConConsumoNegativo: [] });
   });
 
   it('con un ajuste, el estante es el inventario MENOS el ajuste: medir no crea plata', async () => {
     const r = await servicio(escenarioDeInventario({ pesarOctubre: true })).consumoEnRango(ORG, null, null, { ahora: AHORA });
 
     // Inventario de hoy 75, pero 5 son del rollo que recién se pesó: 160 − 90 = 70, no 75.
-    expect(r).toEqual({ consumo: 90, filamentoEnEstante: 70 });
+    expect(r).toEqual({ consumo: 90, filamentoEnEstante: 70, mesesConConsumoNegativo: [] });
   });
 
   it('un rango cuenta solo los meses cerrados ENTEROS adentro', async () => {
@@ -171,29 +171,84 @@ describe('ConsumoService.consumoEnRango', () => {
     expect(await s.consumoEnRango(ORG, dia('2026-09-01'), dia('2026-10-31'), { ahora: AHORA })).toEqual({
       consumo: 20,
       filamentoEnEstante: 10,
+      mesesConConsumoNegativo: [],
     });
     // Desde el 10/09 septiembre NO está entero: no se prorratea, queda en el estante.
     expect(await s.consumoEnRango(ORG, dia('2026-09-10'), dia('2026-10-31'), { ahora: AHORA })).toEqual({
       consumo: 10,
       filamentoEnEstante: 20,
+      mesesConConsumoNegativo: [],
     });
     // Un rango de diez días no tiene ningún mes entero: 0 de consumo, y todo lo comprado en él en el estante.
     expect(await s.consumoEnRango(ORG, dia('2026-09-05'), dia('2026-09-15'), { ahora: AHORA })).toEqual({
       consumo: 0,
       filamentoEnEstante: 20,
+      mesesConConsumoNegativo: [],
     });
   });
 
   it('el mes abierto nunca da consumo, aunque el rango lo cubra', async () => {
     const r = await servicio(escenarioDeInventario()).consumoEnRango(ORG, dia('2026-11-01'), dia('2026-11-30'), { ahora: AHORA });
 
-    expect(r).toEqual({ consumo: 0, filamentoEnEstante: 30 });
+    expect(r).toEqual({ consumo: 0, filamentoEnEstante: 30, mesesConConsumoNegativo: [] });
   });
 
   it('con un mes EXCLUIDO se comporta como si estuviera reabierto', async () => {
     const r = await servicio(escenarioDeInventario()).consumoEnRango(ORG, null, null, { ahora: AHORA, excluirMes: '2026-10' });
 
     // Agosto y septiembre: 80. Octubre ya no cuenta, así que sus compras quedan en el estante.
-    expect(r).toEqual({ consumo: 80, filamentoEnEstante: 80 });
+    expect(r).toEqual({ consumo: 80, filamentoEnEstante: 80, mesesConConsumoNegativo: [] });
+  });
+});
+
+/**
+ * LAS FRONTERAS DE LA VALUACIÓN. Con todo a $10 el rollo y ninguna compra en el
+ * límite de un mes, nada distinguía «el promedio congelado al cierre» del de hoy
+ * ni el borde exclusivo del inclusivo. Escenario `variado` (ver su comentario).
+ */
+describe('ConsumoService — cada mes se valúa con SU promedio', () => {
+  it('agosto 95 · septiembre 10 · octubre 55: el promedio es el de cada cierre, por ficha y con borde exclusivo', async () => {
+    const meses = await servicio(escenarioDeInventario({ variado: true })).mesesDeInventario(ORG, { ahora: AHORA });
+    const consumo = consumoPorMes(meses);
+
+    // Septiembre: la compra del 1/10 NO entra en su promedio ($10). Con borde inclusivo daría $11,33 y consumo 4,67.
+    // Octubre: SÍ entra (180 / 16 = $11,25): 4 sellados = $45.
+    // Agosto: con el promedio de HOY ($11,58) daría otro número. m2 a $25 por su cuenta, no mezclado con m1.
+    expect(consumo.map((c) => [c.mes, c.consumo])).toEqual([
+      ['2026-08', 95],
+      ['2026-09', 10],
+      ['2026-10', 55],
+      ['2026-11', 0],
+    ]);
+    expect(meses.find((m) => m.mes === '2026-09')!.sellados).toBe(65); // 4 × $10 + 1 × $25
+    expect(meses.find((m) => m.mes === '2026-10')!.sellados).toBe(70); // 4 × $11,25 + 1 × $25
+  });
+});
+
+/**
+ * ⚠️ UN TYPO EN EL CONTEO FABRICABA GANANCIA SIN AVISAR. Un dígito de más en los
+ * sellados de octubre (4 → 40) da consumo negativo, gastos operativos negativos y
+ * una impresora «ya pagada». NO se pone un tope (recortar a 0 da el dato malo por
+ * bueno): se publica la ALARMA.
+ */
+describe('ConsumoService — consumo negativo: alarma, no tope', () => {
+  it('un mes con consumo negativo se publica con su monto, y no se recorta', async () => {
+    const r = await servicio(escenarioDeInventario({ sellados: 40 })).consumoEnRango(ORG, null, null, { ahora: AHORA });
+
+    // Octubre: 40 + 10 − 400 = −350. Se ve tal cual, no se esconde en 0.
+    expect(r.mesesConConsumoNegativo).toEqual([{ mes: '2026-10', consumo: -350 }]);
+    expect(r.consumo).toBe(70 + 10 - 350);
+  });
+
+  it('el hermano: con el conteo bien no hay alarma', async () => {
+    const r = await servicio(escenarioDeInventario()).consumoEnRango(ORG, null, null, { ahora: AHORA });
+
+    expect(r.mesesConConsumoNegativo).toEqual([]);
+  });
+
+  it('un mes negativo fuera del rango no suena en ese rango', async () => {
+    const r = await servicio(escenarioDeInventario({ sellados: 40 })).consumoEnRango(ORG, dia('2026-08-01'), dia('2026-09-30'), { ahora: AHORA });
+
+    expect(r.mesesConConsumoNegativo).toEqual([]);
   });
 });

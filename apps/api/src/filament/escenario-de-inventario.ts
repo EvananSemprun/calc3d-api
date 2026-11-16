@@ -27,10 +27,10 @@ export const OTRA_ORG = 'org-B';
 export const AHORA = new Date('2026-11-16T12:00:00Z');
 export const dia = (iso: string) => new Date(`${iso}T00:00:00Z`);
 
-const compra = (id: string, quantity: number, amount: number, fecha: string, org = ORG) => ({
+const compra = (id: string, quantity: number, amount: number, fecha: string, org = ORG, materialId = 'm1') => ({
   id,
   organizationId: org,
-  materialId: 'm1',
+  materialId,
   quantity,
   amount,
   date: dia(fecha),
@@ -57,10 +57,17 @@ const gastoSuelto = (id: string, amount: number, fecha: string, isInvestment: bo
   source: 'MANUAL',
 });
 
-const conteo = (id: string, month: string, sealed: number, inUse: number, inUseGramos: number | null) => ({
+const conteo = (
+  id: string,
+  month: string,
+  sealed: number,
+  inUse: number,
+  inUseGramos: number | null,
+  materialId = 'm1',
+) => ({
   id,
   organizationId: ORG,
-  materialId: 'm1',
+  materialId,
   month: dia(month),
   sealed,
   inUse,
@@ -85,13 +92,27 @@ export interface OpcionesDelEscenario {
   pesarOctubre?: boolean;
   /** Septiembre NO se cierra (no se hizo el conteo): sus compras entran en el consumo de octubre. */
   sinSeptiembre?: boolean;
+  /**
+   * PRECIOS QUE NO SON PLANOS, para ver las fronteras de la valuación:
+   * - una compra el DÍA 1 de octubre (3 rollos, $50): el borde del mes es
+   *   EXCLUSIVO, así que NO entra en el promedio de septiembre pero sí en el de octubre;
+   * - una segunda ficha `m2` a $25 el rollo (2 rollos, $50, 5/08), con 1 sellado cada mes.
+   * Promedios de m1: fin de agosto $10, de septiembre $10, de octubre $11,25 (180 / 16).
+   * Consumo: agosto 95 · septiembre 10 · octubre 55.
+   */
+  variado?: boolean;
+  /** Octubre con `n` sellados en vez de 4 (un dígito de más fabrica ganancia). */
+  sellados?: number;
 }
 
 export function escenarioDeInventario(opciones: OpcionesDelEscenario = {}): BaseFalsa {
-  const { pesarOctubre = false, sinSeptiembre = false } = opciones;
+  const { pesarOctubre = false, sinSeptiembre = false, variado = false, sellados = 4 } = opciones;
   return baseFalsa({
     material: [
       { id: 'm1', organizationId: ORG, name: 'PLA Negro', type: 'PLA', brand: 'Sunlu', color: 'Negro', rollPrice: 10, rollGrams: 1000, status: 'ACTIVE' },
+      ...(variado
+        ? [{ id: 'm2', organizationId: ORG, name: 'PETG Rojo', type: 'PETG', brand: 'Esun', color: 'Rojo', rollPrice: 25, rollGrams: 1000, status: 'ACTIVE' }]
+        : []),
     ],
     expense: [
       compra('e1', 10, 100, '2026-08-05'),
@@ -102,6 +123,7 @@ export function escenarioDeInventario(opciones: OpcionesDelEscenario = {}): Base
       gastoSuelto('e6', 500, '2026-08-01', true, 'EQUIPMENT'),
       // Una compra de OTRA organización: nunca debe entrar.
       compra('eB', 99, 999, '2026-09-20', OTRA_ORG),
+      ...(variado ? [compra('eDia1', 3, 50, '2026-10-01'), compra('eM2', 2, 50, '2026-08-05', ORG, 'm2')] : []),
     ],
     stockMonth: [
       cierre('sm8', '2026-08-01', '2026-09-02'),
@@ -111,7 +133,14 @@ export function escenarioDeInventario(opciones: OpcionesDelEscenario = {}): Base
     stockCount: [
       conteo('c8', '2026-08-01', 3, 1, null),
       ...(sinSeptiembre ? [] : [conteo('c9', '2026-09-01', 4, 1, null)]),
-      conteo('c10', '2026-10-01', 4, 1, pesarOctubre ? 500 : null),
+      conteo('c10', '2026-10-01', sellados, 1, pesarOctubre ? 500 : null),
+      ...(variado
+        ? [
+            conteo('c8b', '2026-08-01', 1, 0, null, 'm2'),
+            ...(sinSeptiembre ? [] : [conteo('c9b', '2026-09-01', 1, 0, null, 'm2')]),
+            conteo('c10b2', '2026-10-01', 1, 0, null, 'm2'),
+          ]
+        : []),
     ],
   });
 }
