@@ -2036,6 +2036,24 @@ en el repo web: se sobrescribe al sincronizar.
       `gananciaAcumuladaSeMueve` a su aviso. Escenario armado a mano en
       `filament/escenario-de-inventario.ts`: los montos de producción no se
       clavan en tests.
+    - ⚠️ **EL EXCEL TENÍA UNA TERCERA «RESULTADO» (2026-11-16, tarea 9, quinta
+      vez de esta familia).** La hoja Resumen sumaba lo **FACTURADO** (el total
+      de TODOS los pedidos, cotizados y cancelados incluidos) y le sumaba el
+      filamento en el estante, calculado sobre lo **COBRADO**: dos definiciones
+      de ingreso en el mismo número. Ahora `INGRESOS`, gastos y `RESULTADO` salen
+      de `ResultadoDeOperacionService` (la tarjeta del Dashboard, rango «todo»;
+      `ExpensesModule` lo exporta y `ReportsService` lo recibe). Lo facturado se
+      conserva con su propio nombre («Pedidos facturados (aparte: no es lo
+      cobrado)»). El número del libro se mueve en `facturado − cobrado`.
+      Regresión: `reports.controller.spec.ts` corre el servicio REAL y el libro
+      sobre los mismos datos (1.110 contra los 2.510 de antes). Mutaciones:
+      RESULTADO facturado tumba **3**, INGRESOS facturado **2**.
+    - **La tabla mes a mes** (`GET /filament/consumo`, `ConsumoService.tablaPorMes`,
+      shared 0.100.0): lee `mesesDeInventario` + `consumoPorMes`, no cuenta nada
+      propio. ⚠️ El tramo abierto sale con `consumo` y `ajuste` en **`null`, no
+      0**: 0 afirma «no se consumió nada». `ConsumoDelMes` ganó `rollosPesados` y
+      `rollosSinPesar` (cuántos rollos cambiaron de medición) para que el panel
+      explique el ajuste sin contarlos por su cuenta.
   - **Metas mensuales (2026-09-07)** (`goals/goals.module.ts`): modelo `Goal`
     (mes UTC único por org, metas de ventas/encargos/clientes nuevos). **Solo se
     guarda la meta**; lo cumplido se DERIVA, y las definiciones importan porque

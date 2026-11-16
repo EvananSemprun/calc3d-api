@@ -26,6 +26,8 @@ import { GoalsModule, GoalsService } from '../goals/goals.module';
 import { LoansModule, LoansService } from '../loans/loans.module';
 import { PrintersModule, PrintersService } from '../printers/printers.module';
 import { CashModule, CashService } from '../cash/cash.module';
+import { ExpensesModule } from '../expenses/expenses.module';
+import { ResultadoDeOperacionService } from '../expenses/resultado-de-operacion.service';
 
 /** Cómo se lee cada frecuencia al lado de la cuota objetivo. */
 const CADA: Record<'WEEKLY' | 'BIWEEKLY' | 'MONTHLY', string> = {
@@ -56,6 +58,7 @@ export class ReportsService {
     private loans: LoansService,
     private printers: PrintersService,
     private cash: CashService,
+    private resultadoDeOperacion: ResultadoDeOperacionService,
   ) {}
 
   async workbook(organizationId: string): Promise<ExcelJS.Workbook> {
@@ -77,6 +80,7 @@ export class ReportsService {
       recuperacion,
       produccion,
       caja,
+      resultado,
     ] = await Promise.all([
       this.prisma.settings.findFirst({ where: { organizationId } }),
       this.prisma.sale.findMany({
@@ -110,6 +114,9 @@ export class ReportsService {
       this.printers.recovery(organizationId),
       this.printers.usage(organizationId),
       this.cash.summary(organizationId),
+      // El «RESULTADO» sale de quien ya lo calcula (el Dashboard lo dibuja del
+      // mismo servicio), sobre toda la historia. Ver el bloque «Resultado acumulado».
+      this.resultadoDeOperacion.resultado(organizationId),
     ]);
 
     // "Stock mensual" muestra el ÚLTIMO MES CERRADO: un mes abierto (o reabierto
@@ -118,8 +125,10 @@ export class ReportsService {
     const stock = mesStock ? await this.filament.stock(organizationId, mesStock) : [];
 
     const ingresoVentas = suma(ventas.map((v) => Number(v.amount)));
-    const ingresoPedidos = suma(pedidos.map((p) => orderTotal(p.lines as unknown as OrderLine[])));
-    const gastoOperativo = suma(gastos.filter((g) => !g.isInvestment).map((g) => Number(g.amount)));
+    // Lo FACTURADO (el total de todos los pedidos, cotizados y cancelados
+    // incluidos). NO entra en ningún ingreso ni en el resultado: se muestra
+    // aparte con su propio nombre.
+    const pedidosFacturados = suma(pedidos.map((p) => orderTotal(p.lines as unknown as OrderLine[])));
     const inversion = suma(gastos.filter((g) => g.isInvestment).map((g) => Number(g.amount)));
 
     // ---------- Resumen ----------
@@ -129,17 +138,23 @@ export class ReportsService {
     resumen.addRow([]);
 
     bloque(resumen, 'Resultado acumulado');
+    // ⚠️ EL INGRESO ES LO COBRADO (ventas + abonos), NO LO FACTURADO. La hoja
+    // sumaba el total de TODOS los pedidos —cotizados y cancelados incluidos— y
+    // le sumaba un ajuste de filamento calculado sobre lo cobrado: dos
+    // definiciones de ingreso dentro del mismo número. Ahora INGRESOS, gastos y
+    // RESULTADO salen de `ResultadoDeOperacionService` (la tarjeta del
+    // Dashboard, rango «todo»); acá no se rehace ninguna cuenta.
     dinero(resumen, 'Ventas de mostrador y encargos sueltos', ingresoVentas);
-    dinero(resumen, 'Pedidos con cliente', ingresoPedidos);
-    dinero(resumen, 'INGRESOS', ingresoVentas + ingresoPedidos, true);
-    dinero(resumen, 'Gastos operativos (el filamento, cuando se compra)', -gastoOperativo);
+    dinero(resumen, 'Abonos cobrados de pedidos', suma([resultado.ingresos, -ingresoVentas]));
+    dinero(resumen, 'INGRESOS (lo cobrado)', resultado.ingresos, true);
+    dinero(resumen, 'Gastos operativos (el filamento, cuando se compra)', -suma([resultado.gastosOperativos, resultado.filamentoEnEstante]));
     // El filamento cuesta cuando se CONSUME, no cuando se compra: lo que sigue en
-    // el estante se devuelve al resultado. Sale de `recovery()`, la misma cuenta
-    // de la ganancia acumulada, no de una cuenta propia del reporte. La hoja
-    // «Gastos» no cambia: sigue siendo el ledger tal cual se pagó.
-    dinero(resumen, 'Filamento comprado que sigue en el estante', recuperacion.filamentoEnEstante);
-    dinero(resumen, 'RESULTADO', ingresoVentas + ingresoPedidos - gastoOperativo + recuperacion.filamentoEnEstante, true);
+    // el estante se devuelve al resultado. La hoja «Gastos» no cambia: sigue
+    // siendo el ledger tal cual se pagó.
+    dinero(resumen, 'Filamento comprado que sigue en el estante', resultado.filamentoEnEstante);
+    dinero(resumen, 'RESULTADO', resultado.utilidad, true);
     dinero(resumen, 'Inversión en equipos (aparte)', inversion);
+    dinero(resumen, 'Pedidos facturados (aparte: no es lo cobrado)', pedidosFacturados);
     resumen.addRow([]);
 
     bloque(resumen, 'Caja y financiamiento');
@@ -746,7 +761,7 @@ export class ReportsController {
 }
 
 @Module({
-  imports: [FilamentModule, GoalsModule, LoansModule, PrintersModule, CashModule],
+  imports: [FilamentModule, GoalsModule, LoansModule, PrintersModule, CashModule, ExpensesModule],
   controllers: [ReportsController],
   providers: [ReportsService],
 })

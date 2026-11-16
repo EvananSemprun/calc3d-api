@@ -1,3 +1,4 @@
+import { ResultadoDeOperacionService } from '../expenses/resultado-de-operacion.service';
 import { ReportsController, ReportsService } from './reports.module';
 
 /**
@@ -110,6 +111,7 @@ describe('ReportsService.workbook — la hoja Deuda no recalcula el saldo', () =
           reconciliations: [],
         }),
       } as never,
+      { resultado: async () => ({ ingresos: 0, gastosOperativos: 0, utilidad: 0, filamentoEnEstante: 0 }) } as never,
     );
 
     const wb = await service.workbook('org-A');
@@ -206,6 +208,7 @@ describe('ReportsService.workbook — la hoja Stock mensual distingue los tres e
           obligations: [], movements: [], reconciliations: [],
         }),
       } as never,
+      { resultado: async () => ({ ingresos: 0, gastosOperativos: 0, utilidad: 0, filamentoEnEstante: 0 }) } as never,
     );
     const ws = (await service.workbook('org-A')).getWorksheet('Stock mensual')!;
     const porColor: Record<string, unknown> = {};
@@ -224,32 +227,62 @@ describe('ReportsService.workbook — la hoja Stock mensual distingue los tres e
 });
 
 /**
- * LA HOJA «Resumen» DEL EXCEL RESTA EL FILAMENTO CUANDO SE CONSUME.
+ * LA HOJA «Resumen» DEL EXCEL DICE LO MISMO QUE LA TARJETA DEL DASHBOARD.
  *
- * El reporte es la SALIDA de la app: si su RESULTADO siguiera restando cada
- * rollo el día de la compra, diría algo distinto de la ganancia acumulada que
- * muestra la app. Lo que sigue en el estante sale de `recovery()` (la misma
- * cuenta), no de una cuenta propia. La hoja «Gastos» NO cambia: es el ledger
- * tal cual se pagó.
+ * El `RESULTADO` del libro mezclaba dos definiciones de ingreso dentro del
+ * mismo número: sumaba lo FACTURADO (el total de TODOS los pedidos, cotizados y
+ * cancelados incluidos) y le sumaba un ajuste de filamento calculado sobre lo
+ * COBRADO. Es la quinta vez que este repo cuenta el mismo dinero por dos
+ * caminos (ver «Caja y Deuda cuentan lo mismo»).
+ *
+ * Acá corren las DOS lecturas sobre los MISMOS datos: el `ResultadoDeOperacionService`
+ * REAL (el que dibuja el Dashboard) y el libro. Si el Excel vuelve a rehacer la
+ * cuenta, discrepan.
+ *
+ * Números a mano:
+ *   ventas 1.000 · abonos 300 (de un pedido de 800)
+ *   pedidos: 800 (entregado, cobrado 300) + 500 (COTIZADO) + 400 (CANCELADO) = 1.700 facturados
+ *   gastos operativos 260 · inversión 500 · filamento en el estante 70
+ *   COBRADO:   1.000 + 300 − 260 + 70 = **1.110**
+ *   FACTURADO: 1.000 + 1.700 − 260 + 70 = **2.510** (lo que decía el libro)
  */
-describe('Excel — hoja Resumen con el filamento como inventario', () => {
-  const resumen = async (filamentoEnEstante: number) => {
-    const gasto = (id: string, amount: string, isInvestment: boolean) => ({
-      id, date: new Date('2026-09-01T00:00:00Z'), category: 'MATERIAL', description: 'x', amount, quantity: null,
-      isInvestment, campaignId: null, material: null, printer: null, component: null, campaign: null, counterparty: null,
-    });
-    const filas = (rows: unknown[]) => ({ findMany: jest.fn().mockResolvedValue(rows), findFirst: jest.fn().mockResolvedValue(null) });
-    const vacio = filas([]);
+describe('Excel — la hoja Resumen no rehace el resultado', () => {
+  const linea = (description: string, unitPrice: number) => [{ description, quantity: 1, unit: 'u', unitPrice }];
+  const pedido = (code: number, status: string, precio: number, abonos: number[]) => ({
+    id: `o${code}`, code, status, deliveryDate: null, originChannel: null, reprints: null,
+    lines: linea(`pedido ${code}`, precio), client: { name: 'Cliente' }, printer: null,
+    payments: abonos.map((amount, i) => ({ id: `p${code}-${i}`, amount })),
+  });
+  const gasto = (id: string, amount: string, isInvestment: boolean) => ({
+    id, date: new Date('2026-09-01T00:00:00Z'), category: 'MATERIAL', description: 'x', amount, quantity: null,
+    isInvestment, campaignId: null, material: null, printer: null, component: null, campaign: null, counterparty: null,
+  });
+
+  const montar = (filamentoEnEstante: number) => {
+    const tabla = (rows: unknown[]) => ({ findMany: jest.fn().mockResolvedValue(rows), findFirst: jest.fn().mockResolvedValue(null) });
+    const prisma = {
+      organization: { findFirst: jest.fn().mockResolvedValue({ name: 'Banano Lab' }) },
+      settings: { findFirst: jest.fn().mockResolvedValue(null) },
+      sale: tabla([{ id: 's1', date: new Date('2026-09-01T00:00:00Z'), kind: 'COUNTER', amount: '1000', note: null, client: null }]),
+      payment: tabla([{ amount: '300' }]),
+      order: tabla([pedido(1, 'DELIVERED', 800, [300]), pedido(2, 'QUOTED', 500, []), pedido(3, 'CANCELLED', 400, [])]),
+      // Honra el filtro de inversión, como la base: sin él el servicio vería los 500 del equipo como gasto.
+      expense: {
+        findMany: jest.fn(async (q?: { where?: { isInvestment?: boolean } }) =>
+          [gasto('g1', '260', false), gasto('g2', '500', true)].filter((g) => q?.where?.isInvestment === false ? !g.isInvestment : true),
+        ),
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
+      client: tabla([]),
+      campaign: tabla([]),
+    };
+    // El servicio REAL del Dashboard; solo el consumo (otra clase, con sus propios tests) va de stub.
+    const detalle = {
+      consumo: 0, filamentoEnEstante, mesesCompletos: [], mesesSinContar: [], mesesConConsumoNegativo: [], ajustePorMedicion: 0,
+    };
+    const resultado = new ResultadoDeOperacionService(prisma as never, { detalleDeRango: async () => detalle } as never);
     const service = new ReportsService(
-      {
-        organization: { findFirst: jest.fn().mockResolvedValue({ name: 'Banano Lab' }) },
-        settings: { findFirst: jest.fn().mockResolvedValue(null) },
-        sale: filas([{ id: 's1', date: new Date('2026-09-01T00:00:00Z'), kind: 'COUNTER', amount: '1000', note: null, client: null }]),
-        order: vacio,
-        expense: filas([gasto('g1', '260', false), gasto('g2', '500', true)]),
-        client: vacio,
-        campaign: vacio,
-      } as never,
+      prisma as never,
       { purchases: async () => [], lastClosedMonth: async () => null, stock: async () => [] } as never,
       { list: async () => ({ months: [] }) } as never,
       { list: async () => [] } as never,
@@ -268,29 +301,59 @@ describe('Excel — hoja Resumen con el filamento como inventario', () => {
           obligations: [], movements: [], reconciliations: [],
         }),
       } as never,
+      resultado,
     );
+    return { service, resultado };
+  };
+
+  const leerResumen = async (filamentoEnEstante: number) => {
+    const { service, resultado } = montar(filamentoEnEstante);
     const wb = await service.workbook('org-A');
     const hoja: Record<string, unknown> = {};
     wb.getWorksheet('Resumen')!.eachRow((r: { values: unknown }) => {
       const v = (r.values as unknown[]).slice(1);
       hoja[String(v[0])] = v[1];
     });
-    return { hoja, wb };
+    return { hoja, delDashboard: await resultado.resultado('org-A') };
   };
 
-  it('RESULTADO suma de vuelta el filamento que sigue en el estante', async () => {
-    const { hoja } = await resumen(70);
+  it('INGRESOS y RESULTADO del libro son EXACTAMENTE los de la tarjeta del Dashboard (rango «todo»)', async () => {
+    const { hoja, delDashboard } = await leerResumen(70);
 
-    // 1.000 de ingresos − 260 de gastos operativos + 70 que todavía no se consumieron.
+    expect(hoja['INGRESOS (lo cobrado)']).toBe(delDashboard.ingresos);
+    expect(hoja['RESULTADO']).toBe(delDashboard.utilidad);
+    // …y los números clavados: lo cobrado, no los 2.510 de lo facturado.
+    expect(delDashboard.ingresos).toBe(1300);
+    expect(hoja['RESULTADO']).toBe(1110);
+  });
+
+  it('el filamento que sigue en el estante vuelve al resultado, y los gastos se muestran como se pagaron', async () => {
+    const { hoja } = await leerResumen(70);
+
     expect(hoja['Filamento comprado que sigue en el estante']).toBe(70);
-    expect(hoja['RESULTADO']).toBe(810);
-    // Los gastos se muestran tal cual se pagaron.
     expect(hoja['Gastos operativos (el filamento, cuando se compra)']).toBe(-260);
   });
 
-  it('CONTRAFÁCTICO: sin nada en el estante el RESULTADO es el de siempre', async () => {
-    const { hoja } = await resumen(0);
+  it('los ingresos se desglosan en ventas + abonos cobrados y cuadran con el total', async () => {
+    const { hoja } = await leerResumen(0);
 
-    expect(hoja['RESULTADO']).toBe(740);
+    expect(hoja['Ventas de mostrador y encargos sueltos']).toBe(1000);
+    expect(hoja['Abonos cobrados de pedidos']).toBe(300);
+    expect(hoja['INGRESOS (lo cobrado)']).toBe(1300);
+  });
+
+  it('lo FACTURADO sigue en el libro con su propio nombre y NO entra en el resultado', async () => {
+    const { hoja } = await leerResumen(0);
+
+    // Total de los tres pedidos: 800 + 500 + 400. No es lo cobrado.
+    expect(hoja['Pedidos facturados (aparte: no es lo cobrado)']).toBe(1700);
+    expect(hoja['RESULTADO']).toBe(1040); // 1.000 + 300 − 260
+  });
+
+  it('CONTRAFÁCTICO: con la definición vieja (facturado) el libro habría dicho 2.510', async () => {
+    const { hoja } = await leerResumen(70);
+
+    expect(1000 + 1700 - 260 + 70).toBe(2510);
+    expect(hoja['RESULTADO']).not.toBe(2510);
   });
 });

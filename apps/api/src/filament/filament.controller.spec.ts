@@ -19,7 +19,7 @@ describe('FilamentController', () => {
    */
   it('PUT /filament/stock ya no guarda: responde 410 sin tocar el servicio', () => {
     const service = { closeMonth: jest.fn(), reopenMonth: jest.fn(), monthStatus: jest.fn() };
-    const controller = new FilamentController(service as never);
+    const controller = new FilamentController(service as never, {} as never);
 
     expect(() => controller.saveCount()).toThrow(GoneException);
     expect(service.closeMonth).not.toHaveBeenCalled();
@@ -98,7 +98,7 @@ describe('FilamentController', () => {
     expect(Reflect.getMetadata(METHOD_METADATA, proto.lastClosed)).toBe(RequestMethod.GET);
 
     const service = { lastClosedMonth: jest.fn().mockResolvedValue('2026-09') };
-    const controller = new FilamentController(service as never);
+    const controller = new FilamentController(service as never, {} as never);
 
     await expect(controller.lastClosed({ organizationId: 'org-A' } as never)).resolves.toEqual({
       month: '2026-09',
@@ -113,7 +113,7 @@ describe('FilamentController', () => {
    */
   it('sin ningún mes cerrado devuelve null, no un error ni un mes inventado', async () => {
     const service = { lastClosedMonth: jest.fn().mockResolvedValue(null) };
-    const controller = new FilamentController(service as never);
+    const controller = new FilamentController(service as never, {} as never);
 
     await expect(controller.lastClosed({ organizationId: 'org-A' } as never)).resolves.toEqual({
       month: null,
@@ -131,9 +131,22 @@ describe('FilamentController', () => {
     expect(Reflect.getMetadata(METHOD_METADATA, proto.typePrices)).toBe(RequestMethod.GET);
 
     const service = { typePrices: jest.fn().mockResolvedValue([]) };
-    const controller = new FilamentController(service as never);
+    const controller = new FilamentController(service as never, {} as never);
     await controller.typePrices({ organizationId: 'org-A' } as never);
 
     expect(service.typePrices).toHaveBeenCalledWith('org-A');
+  });
+
+  it('GET /filament/consumo es de lectura, la organización sale de la sesión y lo arma ConsumoService', async () => {
+    const proto = FilamentController.prototype as unknown as Record<string, object>;
+    expect(Reflect.getMetadata(PATH_METADATA, proto.consumoPorMes)).toBe('consumo');
+    expect(Reflect.getMetadata(METHOD_METADATA, proto.consumoPorMes)).toBe(RequestMethod.GET);
+
+    const fila = { mes: '2026-11', abierto: true, compras: 30, inventarioFinal: 70, consumo: null, ajuste: null, rollosPesados: 0, rollosSinPesar: 0 };
+    const consumo = { tablaPorMes: jest.fn().mockResolvedValue([fila]) };
+    const controller = new FilamentController({} as never, consumo as never);
+
+    await expect(controller.consumoPorMes({ organizationId: 'org-A' } as never)).resolves.toEqual({ meses: [fila] });
+    expect(consumo.tablaPorMes).toHaveBeenCalledWith('org-A');
   });
 });

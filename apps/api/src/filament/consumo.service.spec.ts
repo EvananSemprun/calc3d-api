@@ -252,3 +252,64 @@ describe('ConsumoService — consumo negativo: alarma, no tope', () => {
     expect(r.mesesConConsumoNegativo).toEqual([]);
   });
 });
+
+/**
+ * LA TABLA MES A MES (Filamento → Análisis).
+ *
+ * Es la misma `mesesDeInventario` + `consumoPorMes` que usan el Dashboard y la
+ * reposición: lo que se fija es que NO rehace la cuenta y que el tramo abierto
+ * no inventa consumo ni ajuste (`null`, no 0).
+ */
+describe('ConsumoService.tablaPorMes', () => {
+  it('una fila por mes con compras, inventario, consumo y ajuste; noviembre abierto sin consumo', async () => {
+    const filas = await servicio(escenarioDeInventario()).tablaPorMes(ORG, { ahora: AHORA });
+
+    expect(filas.map((f) => [f.mes, f.abierto, f.compras, f.inventarioFinal, f.consumo, f.ajuste])).toEqual([
+      ['2026-08', false, 100, 30, 70, 0],
+      ['2026-09', false, 20, 40, 10, 0],
+      ['2026-10', false, 10, 40, 10, 0],
+      ['2026-11', true, 30, 70, null, null],
+    ]);
+  });
+
+  it('el mes abierto NO inventa consumo ni ajuste: son null y no 0', async () => {
+    const filas = await servicio(escenarioDeInventario({ pesarOctubre: true })).tablaPorMes(ORG, { ahora: AHORA });
+    const abierto = filas.find((f) => f.abierto)!;
+
+    expect(abierto.consumo).toBeNull();
+    expect(abierto.ajuste).toBeNull();
+    expect(abierto.rollosPesados).toBe(0);
+    expect(abierto.rollosSinPesar).toBe(0);
+  });
+
+  it('un rollo que se pesó: el ajuste va APARTE (+5), cuenta el rollo, y el consumo es 10 y no 15', async () => {
+    const filas = await servicio(escenarioDeInventario({ pesarOctubre: true })).tablaPorMes(ORG, { ahora: AHORA });
+    const octubre = filas.find((f) => f.mes === '2026-10')!;
+
+    expect(octubre.ajuste).toBe(5);
+    expect(octubre.rollosPesados).toBe(1);
+    expect(octubre.rollosSinPesar).toBe(0);
+    // 40 + 10 − 45 + 5 = 10. Sumar el ajuste al consumo daría 15.
+    expect(octubre.consumo).toBe(10);
+    expect(octubre.inventarioFinal).toBe(45);
+  });
+
+  it('la suma de los consumos de la tabla ES el consumo que usa el resultado (una sola cuenta)', async () => {
+    const s = servicio(escenarioDeInventario({ pesarOctubre: true }));
+    const filas = await s.tablaPorMes(ORG, { ahora: AHORA });
+    const rango = await s.consumoEnRango(ORG, null, null, { ahora: AHORA });
+
+    expect(filas.reduce((t, f) => t + (f.consumo ?? 0), 0)).toBe(rango.consumo);
+    expect(rango.consumo).toBe(90);
+  });
+
+  it('no mezcla las compras de otra organización', async () => {
+    const filas = await servicio(escenarioDeInventario()).tablaPorMes(OTRA_ORG, { ahora: AHORA });
+
+    expect(filas).toHaveLength(1);
+    expect(filas[0].compras).toBe(999);
+    // …y el hermano alcanzable: desde su organización la tabla trae sus cuatro meses.
+    const propias = await servicio(escenarioDeInventario()).tablaPorMes(ORG, { ahora: AHORA });
+    expect(propias).toHaveLength(4);
+  });
+});

@@ -11,6 +11,6 @@ import { FilamentModule } from '../filament/filament.module';
   // Lo usa `PurchaseInvoicesService` al recibir una compra: el precio del rollo
   // tiene que salir de la MISMA regla. Recalcularlo aparte daría dos verdades
   // el día que la regla cambie.
-  exports: [ExpensesService],
+  exports: [ExpensesService, ResultadoDeOperacionService],
 })
 export class ExpensesModule {}

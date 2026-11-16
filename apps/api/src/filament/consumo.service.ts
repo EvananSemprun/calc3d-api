@@ -8,6 +8,7 @@ import {
   toMoney,
   valorDelInventario,
   type FichaValorizable,
+  type FilaDeConsumoPorMes,
   type MesDeInventario,
   type RolloDelMes,
 } from '@calc3d/shared';
@@ -134,6 +135,33 @@ export class ConsumoService {
       abiertos: ultimo?.abiertos ?? [],
     });
     return meses;
+  }
+
+  /**
+   * LA TABLA MES A MES de Filamento → Análisis: compras, inventario, consumo y
+   * ajuste de cada mes, de TODA la historia.
+   *
+   * ⚠️ Es la misma `mesesDeInventario` + `consumoPorMes` que alimentan al
+   * Dashboard y a la reposición de equipos: la tabla no calcula nada propio, así
+   * que sus números son los que el resultado ya usa. El tramo abierto (el último)
+   * sale con `consumo` y `ajuste` en `null`: ese tramo no estima nada.
+   */
+  async tablaPorMes(organizationId: string, opciones: OpcionesDeConsumo = {}): Promise<FilaDeConsumoPorMes[]> {
+    const meses = await this.mesesDeInventario(organizationId, opciones);
+    const abierto = meses[meses.length - 1].mes;
+    return consumoPorMes(meses).map((c) => {
+      const esAbierto = c.mes === abierto;
+      return {
+        mes: c.mes,
+        abierto: esAbierto,
+        compras: c.compras,
+        inventarioFinal: c.inventarioFinal,
+        consumo: esAbierto ? null : c.consumo,
+        ajuste: esAbierto ? null : c.ajuste,
+        rollosPesados: esAbierto ? 0 : c.rollosPesados,
+        rollosSinPesar: esAbierto ? 0 : c.rollosSinPesar,
+      };
+    });
   }
 
   /**

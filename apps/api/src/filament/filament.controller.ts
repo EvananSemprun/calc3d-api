@@ -22,6 +22,7 @@ import {
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
+import { ConsumoService } from './consumo.service';
 import { FilamentService } from './filament.service';
 
 /**
@@ -31,7 +32,10 @@ import { FilamentService } from './filament.service';
 @Controller('filament')
 @UseGuards(JwtAuthGuard)
 export class FilamentController {
-  constructor(private readonly service: FilamentService) {}
+  constructor(
+    private readonly service: FilamentService,
+    private readonly consumo: ConsumoService,
+  ) {}
 
   @Get('purchases')
   /**
@@ -69,6 +73,16 @@ export class FilamentController {
    * DATO que apaga el aviso. Con un error, el panel tendría que tratar un fallo
    * de red como "no hay", que es cómo se termina avisando de más o de menos.
    */
+  /**
+   * La tabla mes a mes (compras, inventario, consumo, ajuste). Es una LECTURA de
+   * `ConsumoService`, la misma cuenta del resultado; el panel solo la dibuja.
+   * Ruta literal, sin parámetros: no hay fechas que validar.
+   */
+  @Get('consumo')
+  async consumoPorMes(@CurrentUser() user: AuthUser) {
+    return { meses: await this.consumo.tablaPorMes(user.organizationId) };
+  }
+
   @Get('stock/last-closed')
   async lastClosed(@CurrentUser() user: AuthUser): Promise<{ month: string | null }> {
     return { month: await this.service.lastClosedMonth(user.organizationId) };
