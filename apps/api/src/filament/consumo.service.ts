@@ -296,12 +296,19 @@ function mesesSinContar(cadena: string[], completos: string[], desde: Date | nul
   const clave = (d: Date) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
   const siguiente = (m: string) => clave(new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 1)));
   // ⚠️ LOS DOS EXTREMOS SE RECORTAN A LA CADENA, Y NO ES UNA OPTIMIZACIÓN:
-  // SIN ESTO, `?to=9999-12-31` CUELGA LA API. El recorrido compara TEXTO, y
-  // `siguiente('9999-12')` devuelve `'10000-01'`, que empieza con '1': contra
-  // `'9999-12'` sigue siendo «menor», así que la condición nunca se vuelve
-  // falsa y el bucle es INFINITO (el proceso es de un solo hilo: se cuelga la
-  // app entera, no la consulta). La fecha pasa el schema porque el 31 de
-  // diciembre de 9999 existe en el calendario.
+  // SIN ESTO, `?to=9999-12-31` CUELGA LA API. La fecha pasa el schema porque el
+  // 31 de diciembre de 9999 existe en el calendario.
+  // El mecanismo exacto, MEDIDO: `siguiente` da por hecho un año de CUATRO
+  // dígitos (`slice(0, 4)` y `slice(5, 7)`). Con `'9999-12'` devuelve
+  // `'10000-01'`, de cinco dígitos — y de ahí `slice(0, 4)` lee `'1000'` y
+  // `slice(5, 7)` lee `'-0'`, así que el paso siguiente **retrocede a
+  // `'1000-01'`**. O sea que el recorrido no avanza hacia el fin: CICLA
+  // (1000 → 9999 → 10000 → 1000 → …). Comprobado: 5.000.000 de iteraciones sin
+  // salir, y a esa altura iba por el año 4689.
+  // No se cuelga en silencio para siempre: `sin` crece ~108.000 meses por
+  // vuelta hasta reventar la memoria. En jest eso tardó **779 segundos** — y
+  // el proceso es de un solo hilo, así que mientras tanto la API entera no
+  // responde.
   // Es la TERCERA vez que comparar meses como texto muerde en este repo —ver
   // `CashBalanceQuerySchema` y `printers/readings`— y recortar es además lo
   // correcto: fuera de la cadena no hay conteos ni compras que atribuir.

@@ -83,12 +83,16 @@ describe('GET /expenses/resultado', () => {
     expect(r.mesesSinContar).toEqual(['2026-09']);
   });
 
-  // ⚠️ REGRESIÓN DE UN CUELGUE, no de una cuenta. El recorrido de los meses
-  // compara TEXTO, y sin recortar los extremos a la cadena `siguiente('9999-12')`
-  // da `'10000-01'`, que empieza con '1' y sigue siendo «menor» que `'9999-12'`:
-  // el bucle no termina NUNCA y, con un solo hilo, se cuelga la API entera.
-  // El 31/12/9999 pasa el schema de fechas porque existe en el calendario.
-  // El `timeout` es parte del test: sin recorte esto no falla, se cuelga.
+  // ⚠️ REGRESIÓN DE UN CUELGUE, no de una cuenta. Sin recortar los extremos a
+  // la cadena, el recorrido de meses CICLA: `siguiente` supone un año de cuatro
+  // dígitos, así que de `'9999-12'` pasa a `'10000-01'` y de ahí **retrocede a
+  // `'1000-01'`**, para siempre. El 31/12/9999 pasa el schema porque existe en
+  // el calendario.
+  // ⚠️ **Este test SÍ falla sin el arreglo, pero tarda ~13 minutos en hacerlo**
+  // (medido: 779 s), porque lo que lo corta es que la lista de meses agote la
+  // memoria, no el `timeout` — jest no puede interrumpir un bucle sincrónico.
+  // Si lo vas a reproducir, corré SOLO este archivo y esperá eso; en una
+  // corrida completa se lee como que el proceso se colgó.
   it(
     'una fecha absurda (9999) no cuelga la API: los extremos se recortan a la cadena',
     async () => {
