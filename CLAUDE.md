@@ -3934,3 +3934,36 @@ Un cierre mensual es un documento. El spec corre los servicios REALES (`Material
 - Lo que SÍ cambia al unir, y el test lo dice: el desglose por ficha (m1 [2,1,0] + m2 [1,0,1] = [3,1,1]) y el precio del destino. Si las dos fichas tuvieran **marca distinta**, el análisis por marca sí se movería (el total no): el escenario las hace de la misma marca a propósito.
 - Para poder correrlo, `unir-fichas.fake.ts` ganó (aditivo): `stockMonth`, `findUnique` con clave compuesta, `orderBy`/`distinct`/`include` en `findMany`, y operadores `gte/lt/lte/gt` sobre fechas.
 - Mutaciones (compilan, imprimen conteo): sumar el conteo del origen sin sumarlo → **3**; que `setStatusBatch` borre los conteos → **2**; no repuntar las compras al unir → **6**.
+
+
+## El filamento resta cuando se CONSUME: la regla, su barrido y lo que quedó anotado (2026-11-16, fase «filamento como inventario», tarea 10)
+
+La regla (detalle en «LA GANANCIA ACUMULADA RESTA EL FILAMENTO CUANDO SE CONSUME…», más arriba): el filamento le resta al resultado del negocio cuando se **consume**, no el día que se compra. **`ConsumoService` (`filament/consumo.service.ts`) es el único que sabe de consumo**; todo lector que arme «ingresos − gastos» pasa por él (`resultado()`, `recovery()`, la hoja Resumen del Excel).
+
+### El barrido que la defiende: `common/gasto-operativo.inventario.spec.ts`
+
+Un test que **lee el código fuente** (gemelo en el panel: `calc3d-web/apps/web/src/lib/gasto-operativo.inventario.spec.ts`; mismo patrón que `estado-de-ficha.inventario.spec.ts`). Se pone rojo **nombrando archivo:línea** si alguien suma gastos por fuera de la regla. Caza: toda lectura múltiple de `expense` (`findMany/aggregate/groupBy`), `isInvestment: false` dentro de un `where`, el filtro de operativos hecho a mano en JS y restas `ingresos - gastos`.
+- Un hallazgo se perdona de **dos** maneras, las dos con rastro: el archivo **llama** a un método de `ConsumoService` (llamar, no mencionar), o está en `EXENCIONES`: **por uso** (archivo + patrón + trozo de código) y **con su razón escrita**.
+- ⚠️ **`datos-de-caja.ts` (y el motor `shared/calc/cash.ts`) están exentos A PROPÓSITO**: Caja NO aplica la regla del inventario (decisión del spec). La plata salió el día que compraste el rollo; restarle el consumo la contaría dos veces. La exención perdona la **lectura**, no una resta `ingresos - gastos` escrita ahí adentro (hay test).
+- ⚠️ **Cada exención tiene que seguir usándose**: un test falla si una exención ya no corresponde a ningún hallazgo (una exención que nadie necesita es un agujero con permiso).
+- ⚠️ **Se probó rompiéndolo** (si no, es un adorno): sacar la llamada a `consumoEnRango` de `recovery()`, sacar la de `detalleDeRango` de `resultado()` y un archivo nuevo con `isInvestment: false` + `ingresos - gastosOperativos` ponen el barrido en rojo nombrando archivo y línea. Su primer test comprueba además que el barrido **ve** los lectores que ya existen: una regex mal escapada daría verde sin mirar un solo archivo (cicatriz de la fase h).
+- Límites conocidos: el «pasa por ConsumoService» es por archivo, no por sentencia; no ve un `$queryRaw` ni un `expenses: { where }` anidado en un `include`.
+
+### Ruling 66: `RESULTADO` y `Ganancia acumulada` de la hoja Resumen son el MISMO número
+Para el rango «todo» salen por dos servicios distintos (`ResultadoDeOperacionService` y `PrintersService.recovery()`) y **ningún test los comparaba** (en el spec del libro `recovery()` es un stub que vale 0). Ahora `reports.controller.spec.ts` corre **los dos servicios reales sobre los mismos datos** y compara las dos filas (1.110 = 1.110; con estante en 0, 1.040 = 1.040). Por mutación: `recovery()` sin abonos tumba 2; `resultado()` sin restar el estante tumba 3.
+
+### Los SEIS verdes falsos de esta fase (cada uno dio «0 tumbados» y se leía como un hallazgo)
+**Regla que los resume: si una mutación da 0 tumbados, sospechá primero de la mutación y del fixture, y recién después concluí que falta un test.**
+1. **`sed` con continuaciones de línea** en un `.tsx`: el `//` se come el bloque y la mutación queda **comentada**. Insertar con `node`/`python` y **leer el archivo después**.
+2. **Un diálogo modal de Radix** esconde el resto de la página del árbol de accesibilidad: `queryByRole` devuelve `null` aunque el elemento siga montado. Va con `{ hidden: true }`.
+3. **`useMemo` cuyo argumento se cambia sin tocar sus dependencias**: el memo viejo se sigue usando y el comportamiento no cambia.
+4. **Un fixture al que le falta el caso** que la guarda cubre (un rollo cargado como inversión, por ejemplo).
+5. **Mutar `shared` sin recompilar**: jest corre el `dist` viejo (el mismo verde falso del artefacto rancio de la tarea 1, con otra cara). `pnpm --filter @calc3d/shared build` entre el parche y la corrida, y la mutación tiene que compilar.
+6. **Un fixture SIMÉTRICO**: con «1 pesado y 1 sin pesar», invertir los dos contadores no cambia nada. La mutación es correcta y el test es ciego. Un fixture tiene que ser **asimétrico**.
+Además: restaurar una mutación con copia `cp`, **nunca** `git checkout --` (borra el trabajo sin commitear).
+
+### Lo que la fase deja ANOTADO y NO se arregló
+- La clave de caché `['expenses','resultado',…]` **no se invalida** al cargar una venta o un abono (sí al cargar un gasto). Arreglo: sumar `['expenses']` a la invalidación de esos dos mutadores.
+- `filamentoEnEstante` viaja en el contrato de `/expenses/resultado`; la tabla de Análisis ya lo usa, pero el Dashboard no lo dibuja.
+- Los **2 errores de eslint preexistentes** en `materials.service.ts` (`ConflictException` sin usar) siguen ahí: son el rastro de una incoherencia 400-vs-409 que **decide el dueño**; borrar el import borra el rastro.
+- **Corregir una compra vieja mueve el promedio ponderado y con él la ganancia de meses cerrados.** Es coherente con la regla del repo (el dinero se deriva), pero **no avisa**. Decisión del dueño si quiere aviso.

@@ -1,4 +1,5 @@
 import { ResultadoDeOperacionService } from '../expenses/resultado-de-operacion.service';
+import { PrintersService } from '../printers/printers.module';
 import { ReportsController, ReportsService } from './reports.module';
 
 /**
@@ -258,7 +259,7 @@ describe('Excel — la hoja Resumen no rehace el resultado', () => {
     isInvestment, campaignId: null, material: null, printer: null, component: null, campaign: null, counterparty: null,
   });
 
-  const montar = (filamentoEnEstante: number, servicioDelResultado?: unknown) => {
+  const montar = (filamentoEnEstante: number, servicioDelResultado?: unknown, recoveryReal = false) => {
     const tabla = (rows: unknown[]) => ({ findMany: jest.fn().mockResolvedValue(rows), findFirst: jest.fn().mockResolvedValue(null) });
     const prisma = {
       organization: { findFirst: jest.fn().mockResolvedValue({ name: 'Banano Lab' }) },
@@ -275,6 +276,7 @@ describe('Excel — la hoja Resumen no rehace el resultado', () => {
       },
       client: tabla([]),
       campaign: tabla([]),
+      printer: tabla([]),
     };
     // El servicio REAL del Dashboard; solo el consumo (otra clase, con sus propios tests) va de stub.
     const detalle = {
@@ -287,7 +289,13 @@ describe('Excel — la hoja Resumen no rehace el resultado', () => {
       { list: async () => ({ months: [] }) } as never,
       { list: async () => [] } as never,
       {
-        recovery: async () => ({ accumulatedProfit: 0, filamentoEnEstante, mesesConConsumoNegativo: [], rows: [], freeCapital: 0 }),
+        recovery: recoveryReal
+          ? // La ganancia acumulada REAL (la de Reposición de equipos), sobre la MISMA base falsa.
+            (org: string) =>
+              new PrintersService(prisma as never, {
+                consumoEnRango: async () => ({ filamentoEnEstante, mesesConConsumoNegativo: [] }),
+              } as never).recovery(org)
+          : async () => ({ accumulatedProfit: 0, filamentoEnEstante, mesesConConsumoNegativo: [], rows: [], freeCapital: 0 }),
         usage: async () => ({ printers: [], total: { jobs: 0, unmeasuredJobs: 0, printersWithoutReading: 0 } }),
       } as never,
       {
@@ -306,8 +314,8 @@ describe('Excel — la hoja Resumen no rehace el resultado', () => {
     return { service, resultado };
   };
 
-  const leerResumen = async (filamentoEnEstante: number) => {
-    const { service, resultado } = montar(filamentoEnEstante);
+  const leerResumen = async (filamentoEnEstante: number, recoveryReal = false) => {
+    const { service, resultado } = montar(filamentoEnEstante, undefined, recoveryReal);
     const wb = await service.workbook('org-A');
     const hoja: Record<string, unknown> = {};
     wb.getWorksheet('Resumen')!.eachRow((r: { values: unknown }) => {
@@ -325,6 +333,29 @@ describe('Excel — la hoja Resumen no rehace el resultado', () => {
     // …y los números clavados: lo cobrado, no los 2.510 de lo facturado.
     expect(delDashboard.ingresos).toBe(1300);
     expect(hoja['RESULTADO']).toBe(1110);
+  });
+
+  /**
+   * RULING 66: la hoja Resumen tiene DOS filas que para el rango «todo» son EL MISMO
+   * número por dos servicios distintos: `RESULTADO` (ResultadoDeOperacionService) y
+   * `Ganancia acumulada` (la de Reposición de equipos, `recovery()`). Hasta acá ningún
+   * test las comparaba: en el resto de este spec `recovery()` es un stub que vale 0 y
+   * nadie protestaba por 1.110 contra 0. Es el patrón de «Caja y Deuda cuentan lo
+   * mismo»: dos lecturas, los mismos datos. Si el dueño ve dos números con nombres
+   * parecidos en la misma hoja, tienen que ser iguales (o la hoja decir por qué).
+   */
+  it('RESULTADO y «Ganancia acumulada» de la hoja Resumen son el mismo número (rango «todo»), por dos servicios REALES', async () => {
+    const { hoja } = await leerResumen(70, true);
+
+    expect(hoja['RESULTADO']).toBe(1110);
+    expect(hoja['Ganancia acumulada']).toBe(hoja['RESULTADO']);
+  });
+
+  it('…y con el estante en 0 también (el hermano: la igualdad no depende de que haya filamento sin consumir)', async () => {
+    const { hoja } = await leerResumen(0, true);
+
+    expect(hoja['RESULTADO']).toBe(1040); // 1.300 − 260
+    expect(hoja['Ganancia acumulada']).toBe(1040);
   });
 
   it('el filamento que sigue en el estante vuelve al resultado, y los gastos se muestran como se pagaron', async () => {
