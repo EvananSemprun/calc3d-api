@@ -312,6 +312,14 @@ function mesesSinContar(
   const clave = (d: Date) => `${String(d.getUTCFullYear()).padStart(4, '0')}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
   const ultimo = cadena[cadena.length - 1];
   const inicio = desde ? clave(desde) : cadena[0];
+  // ⚠️ ESTE RECORTE YA NO ES LA PROTECCIÓN: solo ahorra trabajo. Lo que cierra
+  // el cuelgue es `mesesEntre`, que recorre con ENTEROS y no puede ciclar.
+  // Comprobado sacándolo: los 15 tests de `resultado-de-operacion` siguen en
+  // verde, porque de los meses sin compras no se dice nada igual. Se queda
+  // porque sin él un `?to=9999-12-31` recorre ~95.000 meses y arma otras tantas
+  // cadenas para tirarlas — barato por consulta, caro si alguien insiste.
+  // **No lo leas como una guarda de correctitud**: borrarlo no rompe ningún
+  // número, y por eso ningún test lo sostiene.
   const fin = menor(hasta ? clave(hasta) : ultimo, ultimo);
   const compradoEnElMes = new Map<string, number>();
   for (const c of compras) {
