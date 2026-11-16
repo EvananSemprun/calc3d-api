@@ -1,3 +1,4 @@
+import { ConsumoService } from '../filament/consumo.service';
 import { NotFoundException } from '@nestjs/common';
 import { OrdersService } from '../orders/orders.module';
 import { StoreService } from '../store/store.service';
@@ -498,14 +499,14 @@ describe('Aislamiento multi-tenant — tipos de carrete del cierre', () => {
 
   it('FilamentService.closeMonth NO deja usar el tipo de carrete de otra organización', async () => {
     const prisma = montar();
-    await expect(new FilamentService(prisma).closeMonth(ORG, dto('mA'), FECHA)).rejects.toThrow(NotFoundException);
+    await expect(new FilamentService(prisma, new ConsumoService(prisma)).closeMonth(ORG, dto('mA'), FECHA)).rejects.toThrow(NotFoundException);
     expect(prisma.tipoDeCarrete.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ organizationId: ORG }) }));
     expect(prisma.stockCount.upsert).not.toHaveBeenCalled();
   });
 
   it('…y el mismo tipo SÍ se usa desde su propia organización (el hermano alcanzable)', async () => {
     const prisma = montar();
-    await new FilamentService(prisma).closeMonth(OTHER, dto('mB'), FECHA);
+    await new FilamentService(prisma, new ConsumoService(prisma)).closeMonth(OTHER, dto('mB'), FECHA);
     expect(prisma.stockCount.upsert).toHaveBeenCalled();
   });
 });

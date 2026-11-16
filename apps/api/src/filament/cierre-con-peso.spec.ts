@@ -1,3 +1,4 @@
+import { ConsumoService } from './consumo.service';
 import { NotFoundException } from '@nestjs/common';
 import { StockMonthCloseSchema } from '@calc3d/shared';
 import { baseFalsa } from '../common/unir-fichas.fake';
@@ -67,7 +68,13 @@ function fake(opciones: { materiales?: Fila[]; compras?: Fila[]; tipos?: Fila[] 
     },
     stockCount: {
       findMany: jest.fn(async ({ where }: { where: { organizationId: string; month: Date } }) =>
-        conteos.filter((c) => c.organizationId === where.organizationId && mismoMes(c.month, where.month)),
+        conteos.filter(
+          (c) =>
+            c.organizationId === where.organizationId &&
+            ('in' in (where.month as object)
+              ? (where.month as unknown as { in: Date[] }).in.some((m) => mismoMes(c.month, m))
+              : mismoMes(c.month, where.month)),
+        ),
       ),
       upsert: jest.fn(
         async ({
@@ -89,6 +96,9 @@ function fake(opciones: { materiales?: Fila[]; compras?: Fila[]; tipos?: Fila[] 
       ),
     },
     stockMonth: {
+      findMany: jest.fn(async ({ where }: { where: { organizationId: string } }) =>
+        meses.filter((m) => m.organizationId === where.organizationId && m.closedAt),
+      ),
       findUnique: jest.fn(async ({ where }: { where: { organizationId_month: { organizationId: string; month: Date } } }) =>
         meses.find((m) => m.organizationId === where.organizationId_month.organizationId && mismoMes(m.month, where.organizationId_month.month)) ?? null,
       ),
@@ -116,7 +126,7 @@ function fake(opciones: { materiales?: Fila[]; compras?: Fila[]; tipos?: Fila[] 
     },
     $transaction: jest.fn(async (cb: (tx: unknown) => unknown): Promise<unknown> => cb(prisma)),
   };
-  return { prisma, tipos, conteos, meses, servicio: new FilamentService(prisma as never) };
+  return { prisma, tipos, conteos, meses, servicio: new FilamentService(prisma as never, new ConsumoService(prisma as never)) };
 }
 
 const compra = (id: string, materialId: string, quantity: number, amount: number, fecha: string) => ({
@@ -389,12 +399,16 @@ describe('El cierre pesa, congela y avisa', () => {
     const reabierto = await servicio.reopenMonth(ORG, { month: '2026-08' }, AL_CIERRE);
 
     // Promedio (40 + 23) / 3 = $21 por rollo. 1 sellado = $21 + 500 g × $21 / 1000 g = $10,50 → $31,50.
-    expect(reabierto.avisoDeImpacto).toEqual({ valorDelMes: 31.5, rollosPesadosDesbloqueados: 1 });
+    // Y lo que se mueve la ganancia acumulada MIENTRAS esté abierto. Compras: 40 + 23 + 500 = 563.
+    // Con agosto cerrado el consumo de agosto es 63 − 31,50 = 31,50, así que en el estante hay 563 − 31,50 = 531,50.
+    // Con agosto abierto no se cuenta ningún consumo: en el estante hay 563. La ganancia sube la diferencia.
+    expect(reabierto.avisoDeImpacto).toEqual({
+      valorDelMes: 31.5,
+      rollosPesadosDesbloqueados: 1,
+      gananciaAcumuladaSeMueve: 31.5,
+    });
     expect(reabierto.closed).toBe(false);
     expect(reabierto.rollosSinPesar).toBe(0); // abierto: no hay dato final
-    // ⚠️ Sin `gananciaAcumulada` A PROPÓSITO: hoy esa cuenta no mira el inventario y diría siempre $0 mientras
-    // el mes sí cambia. La Tarea 7 se la suma; que no esté no es un olvido.
-    expect(reabierto.avisoDeImpacto).not.toHaveProperty('gananciaAcumulada');
   });
 });
 
@@ -433,11 +447,11 @@ describe('Unir fichas después de cerrar (comportamiento MEDIDO, no una garantí
 
     // ANTES, medido sobre una copia idéntica (reabrir cambia el mes, así que no se puede medir sobre la misma).
     // 500 g × $25 / 1000 g + 300 g × $25 / 1000 g = $12,50 + $7,50 = $20,00, clavado.
-    const copia = await new FilamentService(armar().prisma as never).reopenMonth(ORG, { month: '2026-08' }, AL_CIERRE);
+    const copia = await new FilamentService(armar().prisma as never, new ConsumoService(armar().prisma as never)).reopenMonth(ORG, { month: '2026-08' }, AL_CIERRE);
     expect(copia.avisoDeImpacto.valorDelMes).toBe(20);
 
     const base = armar();
-    const filamento = new FilamentService(base.prisma as never);
+    const filamento = new FilamentService(base.prisma as never, new ConsumoService(base.prisma as never));
 
     const antes = await filamento.monthStatus(ORG, '2026-08', AL_CIERRE);
     expect(antes.rollosSinPesar).toBe(0);

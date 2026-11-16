@@ -30,6 +30,8 @@ import {
 import { INCLUIR_FACTURA, facturaDeLaCompra } from '../common/factura-de-la-compra';
 import { tipoDeContraparte } from '../common/tipo-de-contraparte';
 import { PrismaService } from '../prisma/prisma.service';
+import { ConsumoService } from './consumo.service';
+import { finDelMes } from './fechas-de-mes';
 
 /** Fila del conteo tal como sale de la base. */
 interface CountRow {
@@ -146,12 +148,14 @@ export interface AvisoDeReapertura {
   valorDelMes: number;
   /** Rollos pesados que se desbloquean: al re-cerrar se congelan de nuevo. */
   rollosPesadosDesbloqueados: number;
-}
-
-/** Día 1 del mes SIGUIENTE a `month`: el límite EXCLUSIVO de "hasta el cierre del mes". */
-function finDelMes(month: string): Date {
-  const desde = monthStart(month);
-  return new Date(Date.UTC(desde.getUTCFullYear(), desde.getUTCMonth() + 1, 1));
+  /**
+   * Cuánto se mueve la ganancia acumulada (USD, con signo) MIENTRAS el mes siga
+   * abierto: lo que vale con el mes cerrado menos lo que valdrá sin él. Al
+   * re-cerrar queda lo que diga el conteo nuevo, que hoy no se puede saber.
+   * Positivo = la ganancia sube; negativo = baja. Es la diferencia de
+   * `filamentoEnEstante`, la misma cuenta que usa `recovery()`.
+   */
+  gananciaAcumuladaSeMueve: number;
 }
 
 export interface FilamentSummary {
@@ -199,7 +203,10 @@ export interface FilamentSummary {
  */
 @Injectable()
 export class FilamentService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly consumo: ConsumoService,
+  ) {}
 
   /** Compras de filamento: los gastos ligados a un material. */
   async purchases(organizationId: string, from?: string, to?: string): Promise<FilamentPurchase[]> {
@@ -419,20 +426,11 @@ export class FilamentService {
       this.prisma.material.findMany({ where: { organizationId }, select: { id: true, name: true, rollGrams: true } }),
     ]);
     const ficha = new Map(materiales.map((m) => [m.id, m]));
-    let rollosSinPesar = 0;
+    const rollosSinPesar = contarSinPesar(filas);
     const pesosSobreElRolloLleno: PesoSobreElRolloLleno[] = [];
     for (const c of filas) {
-      const casillas = [
-        { casilla: 'inUse' as const, rollos: c.inUse, gramos: c.inUseGramos ?? null },
-        { casilla: 'running' as const, rollos: c.running, gramos: c.runningGramos ?? null },
-      ];
-      for (const x of casillas) {
-        if (x.rollos <= 0) continue;
-        if (x.gramos === null) {
-          rollosSinPesar += x.rollos;
-          continue;
-        }
-        rollosSinPesar += x.rollos - 1;
+      for (const x of casillasDe(c)) {
+        if (x.rollos <= 0 || x.gramos === null) continue;
         const m = ficha.get(c.materialId);
         const gramosDelRollo = Number(m?.rollGrams ?? 0);
         // Más que un rollo lleno: se guarda y se AVISA, no se recorta.
@@ -577,11 +575,9 @@ export class FilamentService {
    * pesados se desbloquean (al re-cerrar se vuelven a congelar con el catálogo
    * de ese momento).
    *
-   * ⚠️ FALTA A PROPÓSITO cuánto se mueve la ganancia acumulada: hoy esa cuenta
-   * (`printers.module.ts`) no mira el inventario, así que el aviso diría siempre
-   * «se mueve $0,00» mientras el mes sí cambia. Un aviso que dice que no pasa
-   * nada cuando sí pasa es peor que no tenerlo. La Tarea 7 se lo suma cuando la
-   * ganancia dependa del inventario; no es un olvido.
+   * Y cuánto se mueve la ganancia acumulada mientras el mes esté abierto
+   * (`gananciaAcumuladaSeMueve`): la ganancia ya depende del inventario, así
+   * que reabrir un mes la mueve de verdad y el aviso tiene que decir el número.
    */
   async reopenMonth(
     organizationId: string,
@@ -633,7 +629,16 @@ export class FilamentService {
         };
       }),
     );
-    return { valorDelMes: valor.total, rollosPesadosDesbloqueados: pesadosDesbloqueados };
+    // Con el mes cerrado (como está ahora) y sin él (como quedará al reabrirlo).
+    const [con, sin] = await Promise.all([
+      this.consumo.consumoEnRango(organizationId, null, null),
+      this.consumo.consumoEnRango(organizationId, null, null, { excluirMes: month }),
+    ]);
+    return {
+      valorDelMes: valor.total,
+      rollosPesadosDesbloqueados: pesadosDesbloqueados,
+      gananciaAcumuladaSeMueve: Math.round((sin.filamentoEnEstante - con.filamentoEnEstante) * 100) / 100,
+    };
   }
 
   /** El mes cerrado más reciente (`'AAAA-MM'`), o null si todavía no se cerró ninguno. */
@@ -648,7 +653,7 @@ export class FilamentService {
   /** Totales del mes, consumo contra el mes anterior y qué reponer. */
   async summary(organizationId: string, month: string): Promise<FilamentSummary> {
     const anterior = previousMonth(month);
-    const [materiales, actualGuardado, previoGuardado, comprados, historico, cerrado, previoCerrado, algunaVezCompradas] =
+    const [materiales, actualGuardado, previoGuardado, comprados, historico, cerrado, previoCerrado, comprasDelPromedio] =
       await Promise.all([
         this.prisma.material.findMany({ where: { organizationId } }),
         this.countsOf(organizationId, month),
@@ -657,7 +662,7 @@ export class FilamentService {
         this.purchasedUpTo(organizationId, month),
         this.isClosed(organizationId, month),
         this.isClosed(organizationId, anterior),
-        this.materialsEverBought(organizationId),
+        this.comprasHasta(organizationId, month),
       ]);
 
     // Un mes abierto (nunca cerrado, o reabierto a medio corregir) no da números.
@@ -685,32 +690,33 @@ export class FilamentService {
 
     // Cuánto vale lo que queda. `actual` ya viene vacío si el mes está
     // abierto, así que un mes sin cerrar da 0 sin ningún caso aparte.
-    const fichaPorId = new Map(materiales.map((m) => [m.id, m]));
-    const valor = valorDelInventario(
+    // Es el MISMO cálculo que `avisoDeImpacto` y que el inventario de la
+    // ganancia (`ConsumoService`): gramos CONGELADOS del cierre y promedio
+    // PONDERADO de las compras hasta el fin del mes. Si este lector difiriera,
+    // la tarjeta de Stock y la ganancia se contradirían.
+    const gramosDelRollo = new Map(materiales.map((m) => [m.id, Number(m.rollGrams)]));
+    const promedios = promedioPorFicha(
+      comprasDelPromedio.map((c) => ({ materialId: c.materialId, amount: c.amount, quantity: c.quantity, date: c.date })),
+      finDelMes(month),
+    );
+    const valorBase = valorDelInventario(
       actual.map((c) => {
-        const m = fichaPorId.get(c.materialId);
+        const pesados = casillasDe(c).filter((x) => x.rollos > 0 && x.gramos !== null);
         return {
           materialId: c.materialId,
           sealed: c.sealed,
-          // ⚠️ Este lector TODAVÍA pasa `pesados: []`: hoy todo rollo empezado
-          // vale 0 acá, aunque el cierre ya congela sus gramos. La Tarea 7 lo
-          // cambia por los gramos congelados y el promedio ponderado; hasta
-          // entonces este `valor` NO refleja lo pesado (sí lo hace
-          // `rollosSinPesar` de `monthStatus`).
-          abiertosSinPesar: c.inUse + c.running,
-          pesados: [],
-          // ⚠️ `rollPrice` es el precio de la ÚLTIMA compra, NO el promedio
-          // ponderado, aunque el campo se llame `promedioDelRollo`. Se mantiene
-          // así a propósito para preservar el número de hoy; el PMP real lo
-          // cablea la Tarea 7, que es la que tiene la lista de compras.
-          // Y SOLO si alguna vez se compró: `rollPrice` existe aunque la ficha
-          // se haya dado de alta a mano, y valorar con un precio que nadie pagó
-          // es inventar plata («un default no es un dato»).
-          promedioDelRollo: m && algunaVezCompradas.has(m.id) ? Number(m.rollPrice) : null,
-          gramosDelRollo: Number(m?.rollGrams ?? 0),
+          abiertosSinPesar: c.inUse + c.running - pesados.length,
+          // Los gramos ya son el neto congelado: el «carrete» que se descuenta es 0.
+          pesados: pesados.map((x) => ({ pesoEnBalanza: x.gramos as number, pesoDelCarrete: 0 })),
+          promedioDelRollo: promedios.get(c.materialId) ?? null,
+          gramosDelRollo: gramosDelRollo.get(c.materialId) ?? 0,
         };
       }),
     );
+    // «Sin pesar» se cuenta con la MISMA función que `monthStatus`: el motor lo
+    // calla en las fichas sin precio (las manda a `sinPrecio`) y los dos números
+    // de la pantalla tienen que coincidir.
+    const valor: ValorDelInventario = { ...valorBase, rollosSinPesar: contarSinPesar(actual) };
 
     return {
       month,
@@ -841,6 +847,33 @@ export class FilamentService {
     });
     return compras.reduce((s, c) => s + (c.quantity ?? 0), 0);
   }
+}
+
+/** Las dos casillas de rollo empezado de una fila del conteo, con sus gramos congelados (null = sin pesar). */
+function casillasDe(c: CountRow) {
+  return [
+    { casilla: 'inUse' as const, rollos: c.inUse, gramos: c.inUseGramos ?? null },
+    { casilla: 'running' as const, rollos: c.running, gramos: c.runningGramos ?? null },
+  ];
+}
+
+/**
+ * Rollos empezados SIN PESAR de un conteo: la ÚNICA definición, la usan
+ * `monthStatus` y `summary().valor`. Una casilla está pesada si y solo si tiene
+ * `gramos`, y admite pesar UN rollo: con 2 abiertos, el segundo es sin pesar.
+ * No mira el precio: sin pesar es un hecho de la balanza, y una ficha sin
+ * compras igual tiene rollos que nadie pesó. (Con dos cuentas, la tarjeta
+ * explicaba dos veces los mismos rollos con números distintos.)
+ */
+function contarSinPesar(filas: CountRow[]): number {
+  let total = 0;
+  for (const c of filas) {
+    for (const x of casillasDe(c)) {
+      if (x.rollos <= 0) continue;
+      total += x.gramos === null ? x.rollos : x.rollos - 1;
+    }
+  }
+  return total;
 }
 
 const MESES = [

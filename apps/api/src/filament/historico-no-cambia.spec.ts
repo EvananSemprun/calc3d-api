@@ -1,3 +1,4 @@
+import { ConsumoService } from './consumo.service';
 import { groupPurchases } from '@calc3d/shared';
 import { baseFalsa, type BaseFalsa } from '../common/unir-fichas.fake';
 import { MaterialsService } from '../materials/materials.service';
@@ -77,7 +78,7 @@ function escenario(): BaseFalsa {
 }
 
 const materiales = (b: BaseFalsa) => new MaterialsService(b.prisma as never);
-const filamento = (b: BaseFalsa) => new FilamentService(b.prisma as never);
+const filamento = (b: BaseFalsa) => new FilamentService(b.prisma as never, new ConsumoService(b.prisma as never));
 
 /** El resumen del mes cerrado, sin lo que depende del estado de cada ficha (la reposición). */
 async function resumenDeAgosto(b: BaseFalsa) {

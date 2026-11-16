@@ -1,4 +1,10 @@
+
 import { PrintersService } from './printers.module';
+
+/** Un inventario de filamento vacío: estos tests no miran el filamento. */
+const SIN_FILAMENTO_EN_ESTANTE = {
+  consumoEnRango: jest.fn().mockResolvedValue({ consumo: 0, filamentoEnEstante: 0 }),
+} as never;
 
 const ORG = 'org-A';
 
@@ -24,7 +30,7 @@ function makePrisma() {
   };
 }
 
-const service = (prisma: ReturnType<typeof makePrisma>) => new PrintersService(prisma as never);
+const service = (prisma: ReturnType<typeof makePrisma>) => new PrintersService(prisma as never, SIN_FILAMENTO_EN_ESTANTE);
 
 /**
  * El servidor corre en UTC y el negocio en Venezuela (UTC−4): "el mes en curso"
@@ -71,7 +77,7 @@ describe('PrintersService — mantenimiento por hora derivado', () => {
 
   it('reparte todos los repuestos entre las horas de todas las máquinas', async () => {
     const prisma = conLecturas([2413, 357], 122);
-    const lista = await new PrintersService(prisma as never).list(ORG);
+    const lista = await new PrintersService(prisma as never, SIN_FILAMENTO_EN_ESTANTE).list(ORG);
 
     expect(lista[0].maintPerHour).toBeCloseTo(0.044043, 6);
     expect(lista[1].maintPerHour).toBeCloseTo(0.044043, 6);
@@ -87,7 +93,7 @@ describe('PrintersService — mantenimiento por hora derivado', () => {
     (prisma.printer.findMany as jest.Mock).mockResolvedValue([
       { id: 'p0', name: 'm0', maintPerHour: '0.05', readings: [] },
     ]);
-    const lista = await new PrintersService(prisma as never).list(ORG);
+    const lista = await new PrintersService(prisma as never, SIN_FILAMENTO_EN_ESTANTE).list(ORG);
 
     expect(lista[0].maintPerHour).toBe(0.05);
     expect(lista[0].maintPerHourDerived).toBe(false);
@@ -117,7 +123,7 @@ describe('recovery(): ingresos cobrados, no facturados', () => {
         ]),
       },
     };
-    const res = await new PrintersService(prisma as never).recovery(ORG);
+    const res = await new PrintersService(prisma as never, SIN_FILAMENTO_EN_ESTANTE).recovery(ORG);
 
     // 100 de ventas + 35 de abonos = 135 (NO 170 = 100 + pedidos de 50 y 20).
     expect(res.income).toBe(135);

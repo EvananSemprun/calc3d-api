@@ -132,8 +132,13 @@ export class ReportsService {
     dinero(resumen, 'Ventas de mostrador y encargos sueltos', ingresoVentas);
     dinero(resumen, 'Pedidos con cliente', ingresoPedidos);
     dinero(resumen, 'INGRESOS', ingresoVentas + ingresoPedidos, true);
-    dinero(resumen, 'Gastos operativos', -gastoOperativo);
-    dinero(resumen, 'RESULTADO', ingresoVentas + ingresoPedidos - gastoOperativo, true);
+    dinero(resumen, 'Gastos operativos (el filamento, cuando se compra)', -gastoOperativo);
+    // El filamento cuesta cuando se CONSUME, no cuando se compra: lo que sigue en
+    // el estante se devuelve al resultado. Sale de `recovery()`, la misma cuenta
+    // de la ganancia acumulada, no de una cuenta propia del reporte. La hoja
+    // «Gastos» no cambia: sigue siendo el ledger tal cual se pagó.
+    dinero(resumen, 'Filamento comprado que sigue en el estante', recuperacion.filamentoEnEstante);
+    dinero(resumen, 'RESULTADO', ingresoVentas + ingresoPedidos - gastoOperativo + recuperacion.filamentoEnEstante, true);
     dinero(resumen, 'Inversión en equipos (aparte)', inversion);
     resumen.addRow([]);
 

@@ -1,3 +1,4 @@
+import { ConsumoService } from './consumo.service';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { FilamentService } from './filament.service';
 
@@ -33,6 +34,7 @@ function makePrisma(overrides: Record<string, unknown> = {}) {
     },
     // Por defecto el mes está CERRADO: es el caso en que el resumen da números.
     stockMonth: {
+      findMany: jest.fn().mockResolvedValue([]),
       findUnique: jest.fn().mockResolvedValue(CERRADO as typeof CERRADO | null),
       findFirst: jest.fn().mockResolvedValue(null as { month: Date } | null),
       upsert: jest.fn().mockResolvedValue({}),
@@ -46,7 +48,7 @@ function makePrisma(overrides: Record<string, unknown> = {}) {
   return Object.assign(base, { $transaction });
 }
 
-const service = (prisma: ReturnType<typeof makePrisma>) => new FilamentService(prisma as never);
+const service = (prisma: ReturnType<typeof makePrisma>) => new FilamentService(prisma as never, new ConsumoService(prisma as never));
 
 describe('Conteo de stock', () => {
   it('trae TODOS los materiales, contados o no', async () => {
@@ -517,8 +519,8 @@ describe('Resumen del mes', () => {
     ]);
     // Amarillo: 8 rollos comprados; Blanco: 1. Promedio 4,5.
     prisma.expense.findMany.mockResolvedValue([
-      { materialId: 'm1', quantity: 8 },
-      { materialId: 'm2', quantity: 1 },
+      { materialId: 'm1', quantity: 8, amount: 160, date: new Date('2026-08-05T00:00:00Z') },
+      { materialId: 'm2', quantity: 1, amount: 22, date: new Date('2026-08-05T00:00:00Z') },
     ]);
 
     const r = await service(prisma).summary(ORG, '2026-08');
@@ -1357,9 +1359,16 @@ describe('Valor del inventario', () => {
   const conCompras = (materialIds: string[]) =>
     makePrisma({
       expense: {
-        findMany: jest
-          .fn()
-          .mockResolvedValue(materialIds.map((materialId) => ({ materialId, quantity: 1 }))),
+        // Una compra de un rollo al precio de la ficha: con ella el promedio
+        // ponderado da ese precio, que es lo que estos tests esperan.
+        findMany: jest.fn().mockResolvedValue(
+          materialIds.map((materialId) => ({
+            materialId,
+            quantity: 1,
+            amount: Number(MATERIALES.find((m) => m.id === materialId)?.rollPrice),
+            date: new Date('2026-08-05T00:00:00Z'),
+          })),
+        ),
       },
     });
 

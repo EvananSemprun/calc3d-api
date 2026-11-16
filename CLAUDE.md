@@ -1994,6 +1994,32 @@ en el repo web: se sobrescribe al sincronizar.
     filtro de fechas y el mismo negocio se veía distinto según el rango.
     `freeCapital` **no se recorta en cero**: si la ganancia es negativa, ese
     número en rojo es el dato importante. Tests: `equipment.spec.ts`.
+  - ⚠️ **LA GANANCIA ACUMULADA RESTA EL FILAMENTO CUANDO SE CONSUME, NO CUANDO SE
+    COMPRA** (2026-11-16, fase «filamento como inventario», tarea 7). `recovery()`
+    le resta a `operatingExpenses` el `filamentoEnEstante` (compras − consumo de
+    los meses cerrados) que calcula `filament/consumo.service.ts`
+    (`mesesDeInventario`, `inventarioActual`, `consumoEnRango`) sobre
+    `consumoPorMes` de shared. La hoja Resumen del Excel suma de vuelta esa misma
+    cifra.
+    - ⚠️ **Es una LECTURA: ninguna fila de `Expense` se reclasifica**, así que
+      Caja y Deuda no se mueven (test `printers/ganancia-con-inventario.spec.ts`,
+      con el saldo clavado en 240). **Compra de filamento = `Expense` con
+      `materialId` e `isInvestment: false`.**
+    - ⚠️ **«La ganancia sube el inventario de hoy» vale SOLO sin ajustes.** La
+      identidad real: `ganancia_nueva = vieja + inventario de hoy − Σ ajustes`.
+      Un rollo que pasa de sin pesar a pesado hace aparecer plata que no se
+      compró; el ajuste existe para que medir no cree ganancia. Dos tests lo
+      fijan (sin ajuste y con uno); el Σ ajustes sale de las ENTRADAS.
+    - El tramo abierto (lo posterior al último cierre) no estima nada: lo
+      comprado queda en el estante. Un mes cerrado trae las compras desde el
+      cierre ANTERIOR, no solo las de su calendario (si un mes no se contó, sus
+      compras igual entran en algún consumo).
+    - `summary().valor` lee los gramos congelados y el promedio ponderado (la
+      misma cuenta que el inventario de la ganancia), y `rollosSinPesar` sale de
+      `contarSinPesar`, la MISMA función que `monthStatus`. `reopenMonth` suma
+      `gananciaAcumuladaSeMueve` a su aviso. Escenario armado a mano en
+      `filament/escenario-de-inventario.ts`: los montos de producción no se
+      clavan en tests.
   - **Metas mensuales (2026-09-07)** (`goals/goals.module.ts`): modelo `Goal`
     (mes UTC único por org, metas de ventas/encargos/clientes nuevos). **Solo se
     guarda la meta**; lo cumplido se DERIVA, y las definiciones importan porque

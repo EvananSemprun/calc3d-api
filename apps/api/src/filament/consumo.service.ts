@@ -1,0 +1,231 @@
+import { Injectable } from '@nestjs/common';
+import {
+  D,
+  businessDateKey,
+  consumoPorMes,
+  monthKey,
+  promedioPorFicha,
+  toMoney,
+  valorDelInventario,
+  type FichaValorizable,
+  type MesDeInventario,
+  type RolloDelMes,
+} from '@calc3d/shared';
+import { PrismaService } from '../prisma/prisma.service';
+import { finDelMes } from './fechas-de-mes';
+
+/** Opciones de lectura. `ahora` y `excluirMes` existen para poder probar y para el aviso de reabrir. */
+export interface OpcionesDeConsumo {
+  /** «Ahora», para decidir cuál es el mes abierto. Entra como parámetro: un test contra el reloj falla solo algún día. */
+  ahora?: Date;
+  /** Trata ese mes como si NO estuviera cerrado (lo que pasa al reabrirlo). */
+  excluirMes?: string;
+}
+
+interface CompraDeFilamento {
+  materialId: string;
+  amount: number;
+  quantity: number | null;
+  date: Date;
+}
+
+interface ConteoDeMes {
+  materialId: string;
+  sealed: number;
+  inUse: number;
+  running: number;
+  inUseGramos: number | null;
+  runningGramos: number | null;
+}
+
+/**
+ * EL FILAMENTO COMO INVENTARIO: cuánto se consumió y cuánto hay en el estante.
+ *
+ * Hasta acá cada rollo se restaba del resultado del negocio el día que se
+ * compraba, aunque siguiera en el estante. Esta clase une lo que ya existe —los
+ * conteos cerrados, el peso congelado de los rollos empezados y el promedio
+ * ponderado de las compras— y deja que `shared` (`consumoPorMes`) haga la cuenta.
+ *
+ * ⚠️ Es una LECTURA: no escribe nada y ninguna fila de `Expense` se reclasifica.
+ * Por eso Caja y Deuda no se mueven: ellas leen el ledger, no esto.
+ *
+ * ⚠️ **Compra de filamento = `Expense` con `materialId` y `isInvestment: false`.**
+ * Incluye las que nacieron de una factura. Es la misma pregunta para el consumo
+ * y para lo que `PrintersService.recovery` le resta a los gastos: con dos
+ * filtros distintos, restarle al gasto lo que el consumo no vio fabricaría
+ * ganancia.
+ */
+@Injectable()
+export class ConsumoService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  /**
+   * Los meses con conteo CERRADO, ya valuados, más —al final— el tramo abierto.
+   *
+   * - Un mes cerrado trae las compras desde el cierre anterior (no solo las de su
+   *   calendario): si un mes no se contó, sus compras igual tienen que entrar en
+   *   algún consumo, o la cuenta perdería plata en silencio.
+   * - El tramo abierto (lo posterior al último cierre) **no estima nada**: lo
+   *   comprado queda en el estante. Se arma con el inventario del último cierre
+   *   MÁS esas compras y los mismos rollos abiertos, así que su consumo da 0 y su
+   *   ajuste también. Sin cierres, todo lo comprado es estante.
+   */
+  async mesesDeInventario(organizationId: string, opciones: OpcionesDeConsumo = {}): Promise<MesDeInventario[]> {
+    const ahora = opciones.ahora ?? new Date();
+    const [cierres, compras, materiales] = await Promise.all([
+      this.prisma.stockMonth.findMany({
+        where: { organizationId, closedAt: { not: null } },
+        orderBy: { month: 'asc' },
+      }),
+      this.comprasDeFilamento(organizationId),
+      this.prisma.material.findMany({ where: { organizationId }, select: { id: true, rollGrams: true } }),
+    ]);
+
+    const cerrados = cierres.map((c) => monthKey(c.month)).filter((m) => m !== opciones.excluirMes);
+    const conteos = cerrados.length
+      ? ((await this.prisma.stockCount.findMany({
+          where: { organizationId, month: { in: cerrados.map((m) => new Date(`${m}-01T00:00:00Z`)) } },
+        })) as unknown as (ConteoDeMes & { month: Date })[])
+      : [];
+    const gramosDelRollo = new Map(materiales.map((m) => [m.id, Number(m.rollGrams)]));
+
+    const meses: MesDeInventario[] = [];
+    let desde: Date | null = null; // fin del cierre anterior
+    for (const mes of cerrados) {
+      const hasta = finDelMes(mes);
+      const delMes = conteos.filter((c) => monthKey(c.month) === mes);
+      const { sellados, abiertos } = this.valuarConteo(delMes, compras, hasta, gramosDelRollo);
+      meses.push({ mes, compras: sumaDeCompras(compras, desde, hasta), sellados, abiertos });
+      desde = hasta;
+    }
+
+    // El tramo abierto: lo que se compró después del último cierre.
+    const hoy = businessDateKey(ahora).slice(0, 7);
+    const ultimo = meses[meses.length - 1];
+    const mesAbierto = ultimo ? mayor(hoy, monthKey(finDelMes(ultimo.mes))) : hoy;
+    const comprasAbiertas = sumaDeCompras(compras, desde, null);
+    meses.push({
+      mes: mesAbierto,
+      compras: comprasAbiertas,
+      sellados: toMoney(D(ultimo?.sellados ?? 0).plus(comprasAbiertas)),
+      abiertos: ultimo?.abiertos ?? [],
+    });
+    return meses;
+  }
+
+  /**
+   * Lo que hay HOY en el estante: el último cierre más lo comprado después.
+   * Es el inventario final del último tramo, abierto o no.
+   */
+  async inventarioActual(organizationId: string, opciones: OpcionesDeConsumo = {}): Promise<number> {
+    const meses = await this.mesesDeInventario(organizationId, opciones);
+    return consumoPorMes(meses).at(-1)?.inventarioFinal ?? 0;
+  }
+
+  /**
+   * El consumo que hay que restar en un rango: SOLO los meses cerrados que caen
+   * ENTEROS adentro (sin prorratear: prorratear es estimar). `null` en un
+   * extremo = sin límite.
+   *
+   * `filamentoEnEstante` = lo comprado en el rango menos ese consumo: es la
+   * parte de los gastos que todavía no se gastó. Con el rango entero es
+   * `inventario de hoy − Σ ajustes`, y por eso la ganancia sube EXACTAMENTE el
+   * inventario solo cuando no hubo ajustes.
+   */
+  async consumoEnRango(
+    organizationId: string,
+    desde: Date | null,
+    hasta: Date | null,
+    opciones: OpcionesDeConsumo = {},
+  ): Promise<{ consumo: number; filamentoEnEstante: number }> {
+    const [meses, compras] = await Promise.all([
+      this.mesesDeInventario(organizationId, opciones),
+      this.comprasDeFilamento(organizationId),
+    ]);
+    // El tramo abierto (el último) nunca cuenta: no hay cierre del que deducir nada.
+    const abierto = meses[meses.length - 1].mes;
+    const consumo = consumoPorMes(meses)
+      .filter((c) => c.mes !== abierto && estaEntero(c.mes, desde, hasta))
+      .reduce((s, c) => s.plus(c.consumo), D(0));
+    const comprado = compras
+      .filter((c) => (desde === null || c.date >= desde) && (hasta === null || c.date <= hasta))
+      .reduce((s, c) => s.plus(c.amount), D(0));
+    return { consumo: toMoney(consumo), filamentoEnEstante: toMoney(comprado.minus(consumo)) };
+  }
+
+  /** Las compras de filamento: TODAS, de toda la historia. */
+  private async comprasDeFilamento(organizationId: string): Promise<CompraDeFilamento[]> {
+    const filas = await this.prisma.expense.findMany({
+      where: { organizationId, materialId: { not: null }, isInvestment: false },
+      select: { materialId: true, amount: true, quantity: true, date: true },
+    });
+    return filas.flatMap((c) =>
+      c.materialId
+        ? [{ materialId: c.materialId, amount: Number(c.amount ?? 0), quantity: c.quantity ?? null, date: c.date }]
+        : [],
+    );
+  }
+
+  /**
+   * Valúa el conteo de UN mes con el MISMO motor que la tarjeta de Stock
+   * (`valorDelInventario`), usando los gramos CONGELADOS del cierre y el promedio
+   * ponderado de las compras hasta el fin de ese mes.
+   */
+  private valuarConteo(
+    filas: ConteoDeMes[],
+    compras: CompraDeFilamento[],
+    hasta: Date,
+    gramosDelRollo: Map<string, number>,
+  ): { sellados: number; abiertos: RolloDelMes[] } {
+    const promedios = promedioPorFicha(compras, hasta);
+    const ficha = (c: ConteoDeMes, resto: Partial<FichaValorizable>): FichaValorizable => ({
+      materialId: c.materialId,
+      sealed: 0,
+      abiertosSinPesar: 0,
+      pesados: [],
+      promedioDelRollo: promedios.get(c.materialId) ?? null,
+      gramosDelRollo: gramosDelRollo.get(c.materialId) ?? 0,
+      ...resto,
+    });
+
+    // Los sellados se valúan juntos: sumar y redondear UNA vez, como la tarjeta.
+    const sellados = valorDelInventario(filas.map((c) => ficha(c, { sealed: c.sealed }))).total;
+
+    const abiertos: RolloDelMes[] = [];
+    for (const c of filas) {
+      const casillas = [
+        { clave: `${c.materialId}:inUse`, rollos: c.inUse, gramos: c.inUseGramos },
+        { clave: `${c.materialId}:running`, rollos: c.running, gramos: c.runningGramos },
+      ];
+      for (const x of casillas) {
+        if (x.rollos <= 0) continue;
+        if (x.gramos === null || x.gramos === undefined) {
+          abiertos.push({ clave: x.clave, valor: 0, pesado: false });
+          continue;
+        }
+        // Los gramos ya son el neto congelado: el «carrete» que se descuenta es 0.
+        const v = valorDelInventario([ficha(c, { pesados: [{ pesoEnBalanza: x.gramos, pesoDelCarrete: 0 }] })]);
+        abiertos.push({ clave: x.clave, valor: v.total, pesado: v.rollosSinPesar === 0 && v.sinPrecio === 0 });
+      }
+    }
+    return { sellados, abiertos };
+  }
+}
+
+/** Suma de compras con `desde <= fecha < hasta` (`null` = sin ese límite). */
+function sumaDeCompras(compras: CompraDeFilamento[], desde: Date | null, hasta: Date | null): number {
+  return toMoney(
+    compras
+      .filter((c) => (desde === null || c.date >= desde) && (hasta === null || c.date < hasta))
+      .reduce((s, c) => s.plus(c.amount), D(0)),
+  );
+}
+
+const mayor = (a: string, b: string) => (a > b ? a : b);
+
+/** ¿El mes cae ENTERO dentro de [desde, hasta]? El último día se compara contra `hasta` (inclusivo). */
+function estaEntero(mes: string, desde: Date | null, hasta: Date | null): boolean {
+  const inicio = new Date(`${mes}-01T00:00:00Z`);
+  const ultimoDia = new Date(finDelMes(mes).getTime() - 24 * 60 * 60 * 1000);
+  return (desde === null || inicio >= desde) && (hasta === null || ultimoDia <= hasta);
+}

@@ -87,7 +87,7 @@ describe('ReportsService.workbook — la hoja Deuda no recalcula el saldo', () =
       { list: async () => ({ months: [] }) } as never,
       { list: async () => prestamos } as never,
       {
-        recovery: async () => ({ accumulatedProfit: 0, rows: [], freeCapital: 0 }),
+        recovery: async () => ({ accumulatedProfit: 0, filamentoEnEstante: 0, rows: [], freeCapital: 0 }),
         usage: async () => ({
           printers: [],
           total: { jobs: 0, unmeasuredJobs: 0, printersWithoutReading: 0 },
@@ -191,7 +191,7 @@ describe('ReportsService.workbook — la hoja Stock mensual distingue los tres e
       { list: async () => ({ months: [] }) } as never,
       { list: async () => [] } as never,
       {
-        recovery: async () => ({ accumulatedProfit: 0, rows: [], freeCapital: 0 }),
+        recovery: async () => ({ accumulatedProfit: 0, filamentoEnEstante: 0, rows: [], freeCapital: 0 }),
         usage: async () => ({ printers: [], total: { jobs: 0, unmeasuredJobs: 0, printersWithoutReading: 0 } }),
       } as never,
       {
@@ -220,5 +220,77 @@ describe('ReportsService.workbook — la hoja Stock mensual distingue los tres e
     const estados = await columnaEstado();
 
     expect(estados).toMatchObject({ Rojo: 'Activo', Verde: 'Descontinuado', Azul: 'Solo pedido especial' });
+  });
+});
+
+/**
+ * LA HOJA «Resumen» DEL EXCEL RESTA EL FILAMENTO CUANDO SE CONSUME.
+ *
+ * El reporte es la SALIDA de la app: si su RESULTADO siguiera restando cada
+ * rollo el día de la compra, diría algo distinto de la ganancia acumulada que
+ * muestra la app. Lo que sigue en el estante sale de `recovery()` (la misma
+ * cuenta), no de una cuenta propia. La hoja «Gastos» NO cambia: es el ledger
+ * tal cual se pagó.
+ */
+describe('Excel — hoja Resumen con el filamento como inventario', () => {
+  const resumen = async (filamentoEnEstante: number) => {
+    const gasto = (id: string, amount: string, isInvestment: boolean) => ({
+      id, date: new Date('2026-09-01T00:00:00Z'), category: 'MATERIAL', description: 'x', amount, quantity: null,
+      isInvestment, campaignId: null, material: null, printer: null, component: null, campaign: null, counterparty: null,
+    });
+    const filas = (rows: unknown[]) => ({ findMany: jest.fn().mockResolvedValue(rows), findFirst: jest.fn().mockResolvedValue(null) });
+    const vacio = filas([]);
+    const service = new ReportsService(
+      {
+        organization: { findFirst: jest.fn().mockResolvedValue({ name: 'Banano Lab' }) },
+        settings: { findFirst: jest.fn().mockResolvedValue(null) },
+        sale: filas([{ id: 's1', date: new Date('2026-09-01T00:00:00Z'), kind: 'COUNTER', amount: '1000', note: null, client: null }]),
+        order: vacio,
+        expense: filas([gasto('g1', '260', false), gasto('g2', '500', true)]),
+        client: vacio,
+        campaign: vacio,
+      } as never,
+      { purchases: async () => [], lastClosedMonth: async () => null, stock: async () => [] } as never,
+      { list: async () => ({ months: [] }) } as never,
+      { list: async () => [] } as never,
+      {
+        recovery: async () => ({ accumulatedProfit: 0, filamentoEnEstante, rows: [], freeCapital: 0 }),
+        usage: async () => ({ printers: [], total: { jobs: 0, unmeasuredJobs: 0, printersWithoutReading: 0 } }),
+      } as never,
+      {
+        summary: async () => ({
+          balance: {
+            collected: 0, expenses: 0, filament: 0, equipment: 0, consumables: 0, supplierAdvances: 0,
+            contributionsRefundable: 0, contributionsCapital: 0, debtRepayments: 0, ownerDraws: 0, loanPayments: 0, balance: 0,
+          },
+          counterparty: { id: 'cp1', name: 'Propietario', kind: 'OWNER' },
+          financing: { rows: [], owedToOwner: 0, owedToLender: 0, totalOwed: 0, overWithdrawn: 0 },
+          obligations: [], movements: [], reconciliations: [],
+        }),
+      } as never,
+    );
+    const wb = await service.workbook('org-A');
+    const hoja: Record<string, unknown> = {};
+    wb.getWorksheet('Resumen')!.eachRow((r: { values: unknown }) => {
+      const v = (r.values as unknown[]).slice(1);
+      hoja[String(v[0])] = v[1];
+    });
+    return { hoja, wb };
+  };
+
+  it('RESULTADO suma de vuelta el filamento que sigue en el estante', async () => {
+    const { hoja } = await resumen(70);
+
+    // 1.000 de ingresos − 260 de gastos operativos + 70 que todavía no se consumieron.
+    expect(hoja['Filamento comprado que sigue en el estante']).toBe(70);
+    expect(hoja['RESULTADO']).toBe(810);
+    // Los gastos se muestran tal cual se pagaron.
+    expect(hoja['Gastos operativos (el filamento, cuando se compra)']).toBe(-260);
+  });
+
+  it('CONTRAFÁCTICO: sin nada en el estante el RESULTADO es el de siempre', async () => {
+    const { hoja } = await resumen(0);
+
+    expect(hoja['RESULTADO']).toBe(740);
   });
 });

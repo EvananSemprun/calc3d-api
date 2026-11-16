@@ -34,6 +34,8 @@ import {
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
+import { ConsumoService } from '../filament/consumo.service';
+import { FilamentModule } from '../filament/filament.module';
 import { PrismaService } from '../prisma/prisma.service';
 
 /**
@@ -70,7 +72,10 @@ export function effectiveMaintPerHour(stored: unknown, derived: number | null) {
 
 @Injectable()
 export class PrintersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly consumo: ConsumoService,
+  ) {}
 
   async list(organizationId: string) {
     const [printers, { ratePerHour }] = await Promise.all([
@@ -115,6 +120,14 @@ export class PrintersService {
    * inversión en equipos (descontarla sería restar dos veces lo mismo que se
    * está tratando de reponer) y los pagos del préstamo, que no son un costo:
    * devolver capital no lo es.
+   *
+   * ⚠️ **El filamento cuesta cuando se CONSUME, no cuando se compra.** A los
+   * gastos operativos se les resta lo que sigue en el estante
+   * (`filamentoEnEstante` = compras − consumo de los meses cerrados). Es un
+   * cambio de LECTURA: ninguna fila de `Expense` se toca, así que Caja y Deuda
+   * dan exactamente lo mismo que antes. La ganancia sube el inventario de hoy
+   * menos Σ ajustes (los rollos que cambian de «sin pesar» a «pesado» no crean
+   * plata): ver `consumoPorMes` en shared.
    */
   async recovery(organizationId: string) {
     const [ventas, abonos, gastos, printers] = await Promise.all([
@@ -150,7 +163,8 @@ export class PrintersService {
       ventas.reduce((s, v) => s + Number(v.amount), 0) +
         abonos.reduce((s, p) => s + Number(p.amount), 0),
     );
-    const operatingExpenses = round2(gastos.reduce((s, g) => s + Number(g.amount), 0));
+    const { filamentoEnEstante } = await this.consumo.consumoEnRango(organizationId, null, null);
+    const operatingExpenses = round2(gastos.reduce((s, g) => s + Number(g.amount), 0) - filamentoEnEstante);
     const accumulatedProfit = round2(income - operatingExpenses);
 
     // La cascada va en ORDEN DE COMPRA: la primera máquina se cubre antes que
@@ -165,6 +179,8 @@ export class PrintersService {
     return {
       income,
       operatingExpenses,
+      /** Lo comprado que todavía no se consumió: ya está restado de `operatingExpenses`. */
+      filamentoEnEstante,
       accumulatedProfit,
       ...equipmentRecovery(
         accumulatedProfit,
@@ -395,6 +411,7 @@ export class PrintersController {
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 @Module({
+  imports: [FilamentModule],
   controllers: [PrintersController],
   providers: [PrintersService],
   exports: [PrintersService],
