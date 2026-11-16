@@ -236,7 +236,29 @@ export class ConsumoService {
       // tipeado (un dígito de más en los sellados) que de otro modo FABRICARÍA
       // ganancia sin avisar. Recortarlo a 0 daría el dato malo por bueno y lo
       // esconde; se publica el mes y por cuánto para que la pantalla lo diga.
-      mesesConConsumoNegativo: adentro.filter((c) => c.consumo < 0).map((c) => ({ mes: c.mes, consumo: c.consumo })),
+      //
+      // ⚠️ **LA ALARMA AVISA POR LO QUE EL AJUSTE NO EXPLICA** (2026-11-16). Con
+      // `consumo < 0` a secas acusaba al dueño de un error que no cometió, en el
+      // caso MÁS FRECUENTE que hay: un rollo **migra de `inUse` a `running`**
+      // cuando se vacía (el esquema define `running` como «menos de un cuarto»),
+      // y como la clave del crédito es ficha+casilla, al migrar el crédito se
+      // libera de golpe aunque el rollo siga ahí. Medido: sin pesar → pesado $5 →
+      // pasa a `running` con $2 da consumo **−2** con ajuste **−5**, cuando lo
+      // real fueron **+3** — y la pantalla pintaba el cartel ROJO que dice «casi
+      // seguro es un error de tipeo y el resultado queda inflado».
+      // Peor: había incentivo perverso, porque NO pesar el rollo en `running`
+      // apagaba la alarma.
+      //
+      // `min(ajuste, 0)` descuenta SOLO la parte del ajuste que BAJA el consumo
+      // (el crédito liberado) y pregunta si aun así queda negativo:
+      //   - migración: `−2 − (−5) = +3` → no suena ✔
+      //   - conteo mal tipeado (consumo −350, ajuste 0) → suena ✔
+      //   - peso que SUBE sin que baje lo sellado (−2, ajuste 0) → suena ✔
+      // Un ajuste POSITIVO no se descuenta: ahí el inventario reapareció por una
+      // medición, y si el consumo igual quedó negativo el dato no cierra.
+      mesesConConsumoNegativo: adentro
+        .filter((c) => c.consumo < 0 && c.consumo - Math.min(c.ajuste, 0) < 0)
+        .map((c) => ({ mes: c.mes, consumo: c.consumo })),
     };
   }
 

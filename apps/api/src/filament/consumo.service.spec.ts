@@ -201,6 +201,96 @@ describe('ConsumoService — un rollo que se pesó y después se TERMINÓ no se 
   });
 });
 
+/**
+ * LA ALARMA AVISA POR LO QUE EL AJUSTE NO EXPLICA.
+ *
+ * ⚠️ Hasta el 16/11 `mesesConConsumoNegativo` era `consumo < 0` a secas, y con eso
+ * **acusaba al dueño de un error que no cometió** en el caso más frecuente que hay:
+ * un rollo migra de `inUse` a `running` cuando se vacía (el esquema define `running`
+ * como «menos de un cuarto»), el crédito de `inUse` se libera de golpe y el mes sale
+ * en negativo. La pantalla pintaba el cartel ROJO que dice «casi seguro es un error de
+ * tipeo y el resultado queda inflado». Y había **incentivo perverso**: no pesar el
+ * rollo en `running` apagaba la alarma.
+ *
+ * En el respaldo del 16/11 hay **23 filas con `running > 0`** y **2 migraciones ya
+ * ocurridas**, así que no es hipotético. Ningún test tocaba `running` hasta ahora.
+ */
+describe('ConsumoService — la alarma de conteo mal tipeado no acusa a la migración de casilla', () => {
+  const DICIEMBRE = dia('2026-12-20');
+
+  it('un rollo que MIGRA de «en uso» a «por acabarse» deja el mes en negativo y NO suena la alarma', async () => {
+    const s = servicio(escenarioDeInventario({ migraDeCasilla: true }));
+    const filas = await s.tablaPorMes(ORG, { ahora: DICIEMBRE });
+
+    // I = 30, 35, 32, 30. Compras por cierre: 100, 20, 0, 30 (octubre sin compras).
+    // ⚠️ El mes de la migración da `consumo = compras − valor del rollo migrado`: con una
+    // compra encima el negativo se tapa, y entonces el caso no se vería.
+    expect(filas.map((f) => [f.mes, f.consumo, f.ajuste])).toEqual([
+      ['2026-08', 70, 0], //   0 + 100 − 30
+      ['2026-09', 20, 5], //  30 +  20 − 35 + 5
+      ['2026-10', -2, -5], // 35 +   0 − 32 − 5  ← lo real fueron +3
+      ['2026-11', 32, 0], //  32 +  30 − 30
+      ['2026-12', null, null],
+    ]);
+
+    const rango = await s.consumoEnRango(ORG, null, null, { ahora: DICIEMBRE });
+    // ⚠️ LO QUE SE PRUEBA: el mes ESTÁ en negativo y la alarma NO suena, porque
+    // −2 − (−5) = +3: el ajuste explica la caída entera.
+    expect(rango.mesesConConsumoNegativo).toEqual([]);
+    // Y la plata no se mueve: Σ consumos = compras − estante.
+    expect(rango.consumo).toBe(120);
+    expect(rango.filamentoEnEstante).toBe(30); // 150 comprados − 120 consumidos = los 3 sellados
+  });
+
+  it('el hermano: un conteo mal tipeado SIGUE sonando (si no, la alarma estaría apagada)', async () => {
+    // Un dígito de más en los sellados de octubre: 40 en vez de 4 → consumo negativo
+    // sin ningún ajuste que lo explique.
+    const r = await servicio(escenarioDeInventario({ sellados: 40 })).consumoEnRango(ORG, null, null, {
+      ahora: AHORA,
+    });
+
+    expect(r.mesesConConsumoNegativo.map((m) => m.mes)).toEqual(['2026-10']);
+    expect(r.mesesConConsumoNegativo[0].consumo).toBeLessThan(0);
+  });
+});
+
+/**
+ * UNA FICHA CONTADA ANTES DE SU PRIMERA COMPRA NO ES UN ROLLO PESADO.
+ *
+ * Sin precio no se puede valuar, así que `valorDelInventario` la manda a `sinPrecio`
+ * y vale 0 — pero está **PRESENTE**, no es una casilla vacía. ⚠️ Sin el
+ * `v.sinPrecio === 0` de `valuarConteo` se daría por **pesada en $0**, y entonces el
+ * mes en que sí tiene precio **no generaría crédito**: su valor aparecería de la nada
+ * y el consumo caería. Esa mutación no la cazaba ningún test.
+ */
+describe('ConsumoService — una ficha sin compra todavía vale 0 pero NO cuenta como pesada', () => {
+  it('se emite presente y SIN pesar, y su primera valuación genera crédito en vez de bajar el consumo', async () => {
+    const s = servicio(escenarioDeInventario({ fichaSinCompraTodavia: true }));
+    const meses = await s.mesesDeInventario(ORG, { ahora: AHORA });
+    const septiembre = meses.find((m) => m.mes === '2026-09')!;
+    const octubre = meses.find((m) => m.mes === '2026-10')!;
+
+    // Septiembre: la ficha está contada con 500 g y NO tiene precio → presente, sin pesar.
+    expect(septiembre.abiertos).toEqual(
+      expect.arrayContaining([{ clave: 'm3:inUse', valor: 0, presente: true, pesado: false }]),
+    );
+    // Octubre: ya tiene su compra ($8 el rollo de 1000 g) → 500 g valen $4 y sí está pesado.
+    expect(octubre.abiertos).toEqual(
+      expect.arrayContaining([{ clave: 'm3:inUse', valor: 4, presente: true, pesado: true }]),
+    );
+
+    const filas = await s.tablaPorMes(ORG, { ahora: AHORA });
+    const oct = filas.find((f) => f.mes === '2026-10')!;
+    // El crédito nace: +4 de ajuste. Sin él, los $4 aparecerían de la nada y el
+    // consumo de octubre bajaría a 14 (18 − 4).
+    expect(oct.ajuste).toBe(4);
+    expect(oct.rollosConCreditoNuevo).toBe(1);
+    expect(oct.consumo).toBe(18); // 40 + 18 − 44 + 4
+    const rango = await s.consumoEnRango(ORG, null, null, { ahora: AHORA });
+    expect(rango.mesesConConsumoNegativo).toEqual([]);
+  });
+});
+
 describe('ConsumoService.inventarioActual', () => {
   it('es el último cierre más lo comprado después', async () => {
     // 40 (octubre, rollo sin pesar) + 30 (noviembre) = 70.

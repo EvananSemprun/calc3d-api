@@ -64,6 +64,8 @@ const conteo = (
   inUse: number,
   inUseGramos: number | null,
   materialId = 'm1',
+  /** La casilla «por acabarse»: `[rollos, gramos]`. Un rollo MIGRA acá cuando se vacía. */
+  running: [number, number | null] = [0, null],
 ) => ({
   id,
   organizationId: ORG,
@@ -71,13 +73,15 @@ const conteo = (
   month: dia(month),
   sealed,
   inUse,
-  running: 0,
+  running: running[0],
   needsBrandCheck: false,
   // El juego completo que congela el cierre: 700 g en la balanza − 200 g de carrete = 500 g.
   inUsePesoBalanza: inUseGramos === null ? null : inUseGramos + 200,
   inUseCarretePeso: inUseGramos === null ? null : 200,
   inUseGramos,
-  runningGramos: null,
+  runningPesoBalanza: running[1] === null ? null : running[1] + 200,
+  runningCarretePeso: running[1] === null ? null : 200,
+  runningGramos: running[1],
 });
 
 const cierre = (id: string, month: string, closedAt: string) => ({
@@ -123,6 +127,28 @@ export interface OpcionesDelEscenario {
    * recurrente. Un rollo que nunca se dio por perdido NO puede generar ajuste.
    */
   abreYPesaEnElActo?: boolean;
+  /**
+   * EL ROLLO MIGRA DE `inUse` A `running` AL VACIARSE, que es **el final de la vida
+   * de todo rollo** (`running` es, por el esquema, «menos de un cuarto»). Cuatro
+   * cierres: agosto sin pesar, septiembre pesado en 500 g ($5), octubre ya en
+   * `running` con 200 g ($2) y noviembre terminado. Usar con un `ahora` de diciembre.
+   *
+   * ⚠️ La clave del crédito es ficha+casilla, así que al migrar el crédito de
+   * `inUse` se libera de golpe (−5) aunque el rollo siga ahí: octubre marca −2
+   * cuando lo real fueron **+3**. El acumulado cierra igual — lo que esto prueba es
+   * que la ALARMA de conteo mal tipeado **no suena**, porque el dueño no se equivocó.
+   */
+  migraDeCasilla?: boolean;
+  /**
+   * UNA FICHA CONTADA ANTES DE SU PRIMERA COMPRA. `m3` se cuenta con 500 g en
+   * septiembre, cuando todavía no tiene ninguna compra: sin precio no se puede
+   * valuar, así que cae en `sinPrecio` y **no es un rollo pesado** (vale 0 y está
+   * PRESENTE). Su primera compra entra en octubre, y ahí sí nace su crédito.
+   *
+   * ⚠️ Sin el `v.sinPrecio === 0` de `valuarConteo`, septiembre lo daría por
+   * **pesado en $0** y octubre no generaría crédito: el valor aparecería de la nada.
+   */
+  fichaSinCompraTodavia?: boolean;
 }
 
 export function escenarioDeInventario(opciones: OpcionesDelEscenario = {}): BaseFalsa {
@@ -133,6 +159,8 @@ export function escenarioDeInventario(opciones: OpcionesDelEscenario = {}): Base
     sellados = 4,
     terminarRollo = false,
     abreYPesaEnElActo = false,
+    migraDeCasilla = false,
+    fichaSinCompraTodavia = false,
   } = opciones;
   return baseFalsa({
     material: [
@@ -140,26 +168,42 @@ export function escenarioDeInventario(opciones: OpcionesDelEscenario = {}): Base
       ...(variado
         ? [{ id: 'm2', organizationId: ORG, name: 'PETG Rojo', type: 'PETG', brand: 'Esun', color: 'Rojo', rollPrice: 25, rollGrams: 1000, status: 'ACTIVE' }]
         : []),
+      ...(fichaSinCompraTodavia
+        ? [{ id: 'm3', organizationId: ORG, name: 'TPU Blanco', type: 'TPU', brand: 'Sunlu', color: 'Blanco', rollPrice: 8, rollGrams: 1000, status: 'ACTIVE' }]
+        : []),
     ],
     expense: [
       compra('e1', 10, 100, '2026-08-05'),
       compra('e2', 2, 20, '2026-09-10'),
-      compra('e3', 1, 10, '2026-10-10'),
+      // ⚠️ Con `migraDeCasilla` octubre NO tiene compras, y eso es el punto: el mes
+      // de la migración da `consumo = compras − valor del rollo migrado`, así que con
+      // una compra de $10 encima el negativo se tapa y el caso no se vería.
+      ...(migraDeCasilla ? [] : [compra('e3', 1, 10, '2026-10-10')]),
       compra('e4', 3, 30, '2026-11-05'),
       gastoSuelto('e5', 100, '2026-09-15', false, 'UTILITIES'),
       gastoSuelto('e6', 500, '2026-08-01', true, 'EQUIPMENT'),
       // Una compra de OTRA organización: nunca debe entrar.
       compra('eB', 99, 999, '2026-09-20', OTRA_ORG),
       ...(variado ? [compra('eDia1', 3, 50, '2026-10-01'), compra('eM2', 2, 50, '2026-08-05', ORG, 'm2')] : []),
+      // La PRIMERA compra de m3 es de octubre: en septiembre esa ficha no tiene precio.
+      ...(fichaSinCompraTodavia ? [compra('eM3', 1, 8, '2026-10-05', ORG, 'm3')] : []),
     ],
     stockMonth: [
       cierre('sm8', '2026-08-01', '2026-09-02'),
       ...(sinSeptiembre ? [] : [cierre('sm9', '2026-09-01', '2026-10-02')]),
       cierre('sm10', '2026-10-01', '2026-11-02'),
-      ...(terminarRollo || abreYPesaEnElActo ? [cierre('sm11', '2026-11-01', '2026-12-02')] : []),
+      ...(terminarRollo || abreYPesaEnElActo || migraDeCasilla ? [cierre('sm11', '2026-11-01', '2026-12-02')] : []),
       ...(abreYPesaEnElActo ? [cierre('sm12', '2026-12-01', '2027-01-02')] : []),
     ],
-    stockCount: abreYPesaEnElActo
+    stockCount: migraDeCasilla
+      ? [
+          conteo('c8', '2026-08-01', 3, 1, null), // abierto y sin pesar
+          conteo('c9', '2026-09-01', 3, 1, 500), // pesado: $5
+          // MIGRA: la casilla `inUse` queda vacía y el rollo pasa a `running` con 200 g ($2).
+          conteo('c10', '2026-10-01', 3, 0, null, 'm1', [1, 200]),
+          conteo('c11', '2026-11-01', 3, 0, null), // se terminó
+        ]
+      : abreYPesaEnElActo
       ? [
           // Nadie abrió nada hasta octubre: los rollos que quedan están sellados.
           conteo('c8', '2026-08-01', 4, 0, null),
@@ -173,6 +217,14 @@ export function escenarioDeInventario(opciones: OpcionesDelEscenario = {}): Base
       ...(sinSeptiembre ? [] : [conteo('c9', '2026-09-01', 4, 1, null)]),
       conteo('c10', '2026-10-01', sellados, 1, pesarOctubre ? 500 : null),
       ...(terminarRollo ? [conteo('c11', '2026-11-01', sellados + 3, 0, null)] : []),
+      ...(fichaSinCompraTodavia
+        ? [
+            // m3 se cuenta con 500 g en septiembre, SIN compra todavía (sin precio),
+            // y en octubre con los mismos 500 g, ya con su compra del 05/10.
+            conteo('c9m3', '2026-09-01', 0, 1, 500, 'm3'),
+            conteo('c10m3', '2026-10-01', 0, 1, 500, 'm3'),
+          ]
+        : []),
       ...(variado
         ? [
             conteo('c8b', '2026-08-01', 1, 0, null, 'm2'),

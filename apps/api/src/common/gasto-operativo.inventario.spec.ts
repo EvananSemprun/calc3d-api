@@ -18,7 +18,8 @@
  *     un `findFirst` busca UNA fila y no suma nada, así que no entra;
  *  2. `isInvestment: false` dentro de un `where` (el filtro de «operativos»);
  *  3. el mismo filtro hecho a mano en JS (`!g.isInvestment`, `=== false`);
- *  4. restas del estilo `ingresos - gastos`.
+ *  4. restas del estilo `ingresos - gastos`, con escalas, paréntesis, `-=` o decimal.js
+ *     (`.minus()` y su alias `.sub()`), contra gast/expense/egreso/costo/salida/compra.
  *
  * Un hallazgo se PERDONA solo de dos maneras, y las dos dejan rastro:
  *  - el BLOQUE (método o función) donde está el hallazgo PASA POR
@@ -50,9 +51,14 @@
  *    el anterior. Dentro de un bloque que sí llama a ConsumoService, un segundo
  *    lector infractor del MISMO método pasa (no se mira sentencia por sentencia).
  *  - No ve una lectura de gastos por otro camino: `$queryRaw`, `expenses: { where }`
- *    anidado en un `include`, ni un servicio que le pida las filas a otro.
+ *    anidado en un `include`, ni un servicio que le pida las filas a otro. El acceso por
+ *    ÍNDICE (`prisma['expense']`) SÍ se ve desde el 16/11.
  *  - No ve una resta cuyos operandos tengan otros nombres (`cobrado - egresos`
  *    se cubre en parte; `a - b` con `const a = ingresos` no).
+ *  - No ve una resta escrita SIN espacio antes del `-` (`ingresos-gastos`): ese espacio
+ *    se exige porque sin él el guion de un kebab-case entra como resta (medido:
+ *    `factura-de-la-compra`). El repo formatea con prettier, así que una resta real
+ *    siempre lo lleva.
  *  - `consumo.service.ts` está exento entero: es el dueño de la regla.
  *  - Las exenciones por uso miran la llamada entera (lecturas) o SU LÍNEA (el resto).
  *  - **Qué se recorre**: solo `apps/api/src`, `apps/api/prisma` y `packages/shared/src`, y nada
@@ -73,12 +79,22 @@ export function sinComentarios(codigo: string): string {
 }
 
 const PATRONES: { nombre: string; re: RegExp }[] = [
-  { nombre: 'lectura de gastos', re: /\bexpense\s*\.\s*(findMany|aggregate|groupBy)\s*\(/g },
+  {
+    // ⚠️ El acceso por ÍNDICE (`this.prisma['expense'].findMany`) lo nombró la
+    // re-revisión del 15/11 y la ronda siguiente **ni lo cubrió ni lo declaró**, que es
+    // lo peor de las dos opciones: la cabecera prometía ver las lecturas y no veía esta.
+    nombre: 'lectura de gastos',
+    re: /(?:\bexpense|\[\s*['\"]expense['\"]\s*\])\s*\.\s*(findMany|aggregate|groupBy)\s*\(/g,
+  },
   {
     nombre: 'isInvestment: false en un where',
-    re: /\bwhere\s*:\s*\{(?:[^{}]|\{[^{}]*\})*?\bisInvestment\s*:\s*false\b/g,
+    // `!true` es `false` escrito de otra forma, y también lo había nombrado la re-revisión.
+    re: /\bwhere\s*:\s*\{(?:[^{}]|\{[^{}]*\})*?\bisInvestment\s*:\s*(?:false\b|!\s*true\b)/g,
   },
-  { nombre: 'filtro de operativos a mano', re: /!\s*\w+\??\.isInvestment\b|\bisInvestment\s*(===|==)\s*false\b/g },
+  {
+    nombre: 'filtro de operativos a mano',
+    re: /!\s*\w+\??\.isInvestment\b|\bisInvestment\s*(===|==)\s*false\b|\bisInvestment\s*(!==|!=)\s*true\b/g,
+  },
   {
     nombre: 'resta ingresos - gastos',
     // Sin `\b` al principio: así también entra `totalCobrado` o `p.totalGastado`. Sinónimos: egreso, costo, salida.
@@ -88,12 +104,30 @@ const PATRONES: { nombre: string; re: RegExp }[] = [
     // método nuevo de `printers.module.ts` pasaba el barrido en VERDE 31/31.
     // El tramo `[-+]` del medio ve las restas con escalas (`ingresos - x - gastos`) y las
     // sumas de por medio (`ventas + abonos - gastos`); el `\(?` ve `ingresos - (gastos + 1)`.
-    re: /(ingreso|income|revenue|cobrad|vendid|venta|factur)\w*(?:\s*[-+]\s*[\w.]{1,40}){0,4}?\s*-\s*\(?\s*[\w.]*(gast|expense|egreso|costo|salida)/gi,
+    // ⚠️ `compra`/`comprad` entraron el 16/11 por el MISMO argumento con el que entró
+    // `venta`, aplicado al otro operando: `comprado` es el nombre que usa
+    // `consumo.service.ts` para lo gastado en filamento, y `ventas - comprado` /
+    // `ingresos - compras` pasaban en verde.
+    // ⚠️ EL `-` EXIGE UN ESPACIO ANTES, y no es cosmetica: sin eso el guion de un
+    // kebab-case entra como resta. Medido al agregar `compra`: el import
+    // `'../common/factura-de-la-compra'` se denunciaba como `factura - compra`. El repo
+    // formatea con prettier, asi que una resta real siempre lleva sus espacios; una
+    // escrita como `ingresos-gastos` no se ve, y queda declarado arriba.
+    re: /(ingreso|income|revenue|cobrad|vendid|venta|factur)\w*(?:\s+[-+]\s*[\w.]{1,40}){0,4}?\s+-\s*\(?\s*[\w.]*(gast|expense|egreso|costo|salida|compra|comprad)/gi,
   },
   {
     // La API cuenta con decimal.js, así que la resta se puede escribir sin el operador.
+    // ⚠️ `sub` es un ALIAS EXACTO de `minus` en decimal.js, y en este repo toda la
+    // plata es decimal.js: cubrir uno y no el otro es no cubrir nada.
     nombre: 'resta ingresos - gastos con decimal.js',
-    re: /(ingreso|income|revenue|cobrad|vendid|venta|factur)\w*\s*\)?\s*\.\s*minus\s*\(\s*\w*\(?\s*[\w.]*(gast|expense|egreso|costo|salida)/gi,
+    re: /(ingreso|income|revenue|cobrad|vendid|venta|factur)\w*\s*\)?\s*\.\s*(?:minus|sub)\s*\(\s*\w*\(?\s*[\w.]*(gast|expense|egreso|costo|salida|compra|comprad)/gi,
+  },
+  {
+    // `neto -= gastos` no tiene la raíz a la izquierda del `-`, así que ningún patrón
+    // de arriba lo ve. Acá el operando izquierdo no se mira: lo que delata la resta es
+    // qué se le está restando.
+    nombre: 'resta acumulada (x -= gastos)',
+    re: /-=\s*\(?\s*[\w.]*(gast|expense|egreso|costo|salida|compra|comprad)/gi,
   },
 ];
 
@@ -334,6 +368,15 @@ describe('el detector del inventario (sin esto, un inventario que no ve nada pas
     ['const x = ingresos - (gastos + 1);'],
     ['const x = D(ingresos).minus(gastos);'],
     ['const x = totalCobrado.minus(D(totalGastado));'],
+    // ⚠️ Las seis que una ronda de revisión inyectó en archivos REALES, compilando, con
+    // el barrido en 40/40 VERDE. Dos de ellas ya las había nombrado la re-revisión anterior.
+    ['const x = D(ingresos).sub(gastos);'],
+    ['const x = ventas - comprado;'],
+    ['const x = ingresos - compras;'],
+    ["const g = await this.prisma['expense'].findMany({ where: { organizationId } });"],
+    ['findMany({ where: { organizationId, isInvestment: !true } })'],
+    ['const operativos = filas.filter((g) => g.isInvestment !== true);'],
+    ['let neto = ingresos;\\nneto -= gastos;'],
   ])('caza %j', (codigo) => {
     expect(hallazgosEn('x.ts', codigo).length).toBeGreaterThan(0);
   });

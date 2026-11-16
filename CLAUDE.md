@@ -3948,6 +3948,18 @@ Un test que **lee el código fuente** (gemelo en el panel: `calc3d-web/apps/web/
 - ⚠️ **Cada exención tiene que seguir usándose**: un test falla si una exención ya no corresponde a ningún hallazgo (una exención que nadie necesita es un agujero con permiso).
 - ⚠️ **`uso` es OBLIGATORIO y hay un test que lo exige** (2026-11-16). La cabecera prometía «nunca por archivo entero a ciegas» y **5 de las 13 exenciones no tenían `uso`** (`consumo.service.ts` ×2, los dos `import-*.mjs` y `shared/calc/cash.ts`): eran por archivo + patrón, justo lo que la cabecera prometía no hacer. Al ponérselo apareció **un segundo lector en `import-gastos.mjs`** que estaba perdonado sin que nadie lo hubiera decidido, y ahora tiene su propia exención con su razón. Mutación: sacarle el `uso` a una exención tumba 2.
 - ⚠️ **El `uso` de un patrón que NO es una lectura mira SOLO lo que queda de SU línea** (antes, 300 caracteres). Con la ventana fija, un hallazgo escrito **arriba** del que se quiso perdonar heredaba el permiso por alcanzar a leer el código del vecino. No mordía solo porque ninguna exención con `uso` era de un patrón que no fuera lectura — y la de `cash.ts` ahora lo es. Tiene su test, y volver a los 300 caracteres lo tumba.
+- ⚠️ **SEIS evasiones más, cerradas el 16/11**, todas inyectadas en archivos REALES y compilando, con el barrido
+  en **40/40 VERDE**: **`.sub()`** (alias EXACTO de `.minus()` en decimal.js — cubrir uno y no el otro es no cubrir
+  nada, en un repo donde toda la plata es decimal.js), **`ventas - comprado`** e **`ingresos - compras`** (el mismo
+  argumento con el que entró `venta`, aplicado al otro operando: `comprado` es el nombre que usa
+  `consumo.service.ts`), **`this.prisma['expense'].findMany`** (acceso por ÍNDICE) e **`isInvestment: !true`**
+  —⚠️ **estas dos las había nombrado la re-revisión anterior y la ronda siguiente ni las cubrió ni las declaró**,
+  que es lo peor de las dos opciones— y **`neto -= gastos`**, que es su propio patrón porque la raíz no está a la
+  izquierda del `-`. Cada una pone el barrido rojo con archivo:línea.
+- ⚠️ **El `-` EXIGE UN ESPACIO ANTES, y no es cosmética**: al agregar `compra` al operando derecho, el import
+  `'../common/factura-de-la-compra'` se denunciaba como `factura - compra`. El guion de un **kebab-case** entra como
+  resta. El repo formatea con prettier, así que una resta real siempre lleva sus espacios; una escrita
+  `ingresos-gastos` no se ve y **queda declarado en la cabecera**.
 - ⚠️ **El barrido NO veía `ventas - gastos`, y «ventas» es EL nombre que usa el código** (medido el 15/11: `return ventas - gastos;` en un método nuevo de `printers.module.ts` pasaba **VERDE 31/31**, porque `vendid` no matchea «ventas»). Se agregó la raíz **`venta`** y cuatro formas más que tampoco veía: `ingresos - x - gastos`, `ventas + abonos - gastos`, `ingresos - (gastos + 1)` y la resta con **decimal.js** (`D(ingresos).minus(gastos)`), que es su propio patrón. Probado inyectando los dos casos medidos en `printers.module.ts`: cada uno lo pone rojo con archivo:línea.
 - ⚠️ **Se probó rompiéndolo** (si no, es un adorno): sacar la llamada a `consumoEnRango` de `recovery()`, sacar la de `detalleDeRango` de `resultado()` y un archivo nuevo con `isInvestment: false` + `ingresos - gastosOperativos` ponen el barrido en rojo nombrando archivo y línea. Su primer test comprueba además que el barrido **ve** los lectores que ya existen: una regex mal escapada daría verde sin mirar un solo archivo (cicatriz de la fase h).
 - **Qué NO ve (no es un barrido total)**: el bloque se delimita por texto (métodos con sangría 0-2); dentro de un bloque que sí llama a ConsumoService, un SEGUNDO lector infractor del mismo método pasa; no ve `$queryRaw`, `expenses: { where }` anidado en un `include` ni un servicio que le pida las filas a otro; una resta con operandos renombrados (`a - b` con `const a = ingresos`) tampoco; `consumo.service.ts` ya NO está exento entero (sus dos exenciones son por uso). Reconoce operandos con prefijo (`totalCobrado - totalGastado`) y sinónimos (egreso, costo, salida).
@@ -3974,10 +3986,29 @@ sellado y se pesó al toque— **no genera crédito**, porque su valor nunca se 
 
   Una clave que este mes **no viene en la lista** cuenta como vacía y su crédito cae a 0: si quedara colgado,
   `Σ ajustes` dejaría de telescopar contra el inventario final y el acumulado no cerraría nunca.
-- ⚠️ **La granularidad es la CASILLA, no el rollo físico**: si en la misma casilla se termina un rollo y se abre
-  otro, el crédito del primero se le atribuye al segundo. El acumulado igual cierra en 0 cuando el segundo se
-  termina (medido); lo que se corre es en qué mes cae el consumo. Arreglarlo pediría una tabla de rollos
+- ⚠️ **La granularidad es la CASILLA, no el rollo físico**, y eso corta para los DOS lados. El acumulado cierra
+  igual en los dos (medido); lo que se corre es en qué mes cae el consumo. Arreglarlo pediría una tabla de rollos
   individuales, que el spec descartó a propósito.
+  1. **UN rollo partido en DOS claves — el caso FRECUENTE, y es el que faltaba documentar.** `running` es, por el
+     esquema, «por acabarse (menos de un cuarto)»: **un rollo migra de `inUse` a `running` cuando se vacía**, o sea
+     que no es un caso raro, **es el final de la vida de todo rollo**. Al migrar, el crédito de `inUse` se libera de
+     golpe aunque el rollo siga ahí. Medido: sin pesar → pesado $5 → pasa a `running` con $2 da consumo **−2** con
+     ajuste **−5**, cuando lo real fueron **+3**. En el respaldo del 16/11 hay **23 filas con `running > 0`** y **2
+     migraciones ya ocurridas**, y hasta el 16/11 **ningún test tocaba `running`**.
+  2. **DOS rollos sucesivos en UNA clave**: el crédito del primero se le atribuye al segundo.
+- ⚠️ **LA ALARMA DE CONTEO MAL TIPEADO AVISA POR LO QUE EL AJUSTE NO EXPLICA** (2026-11-16). Con `consumo < 0` a
+  secas, la migración de casilla **acusaba al dueño de un error que no cometió**: la pantalla pintaba el cartel
+  ROJO que dice «casi seguro es un error de tipeo y el resultado queda inflado». Y había **incentivo perverso**:
+  no pesar el rollo en `running` apagaba la alarma. Hoy la condición es
+  `consumo < 0 && consumo - min(ajuste, 0) < 0`: descuenta SOLO la parte del ajuste que BAJA el consumo (el crédito
+  liberado) y pregunta si aun así queda negativo. Migración: `−2 − (−5) = +3` → calla; conteo mal tipeado
+  (−350, ajuste 0) → suena; peso que SUBE sin que baje lo sellado (−2, ajuste 0) → suena. **No mueve un centavo**:
+  el consumo y el estante son los mismos. Mutación: volver a `consumo < 0` tumba 1 (el test de la migración, con su
+  hermano del typo que sigue sonando).
+- ⚠️ **Una ficha contada ANTES de su primera compra no es un rollo pesado.** Sin precio cae en `sinPrecio` y vale
+  0, pero está **PRESENTE**: el `v.sinPrecio === 0` de `valuarConteo` es lo que lo decide. Sin él se daría por
+  **pesada en $0** y el mes en que sí tiene precio **no generaría crédito** (su valor aparecería de la nada y el
+  consumo caería). Esa mutación tumbaba **0 de 1449** hasta el 16/11; hoy tumba 1.
 - ⚠️ **Mientras un crédito sigue pendiente, el estante publicado queda por DEBAJO del honesto, por exactamente
   ese crédito.** Es correcto y está fijado con su esperado a mano: ese valor ya se había dado por consumido.
 - ⚠️ **Lo que NO sirve y se descarta a propósito: quitar el ajuste.** Sería consistente, pero la primera medición
@@ -4001,6 +4032,11 @@ telescopa para **cualquier** ajuste, incluido uno rotundamente mal (con el ajust
 - ⚠️ **El Σ solo no alcanza, medido**: con la casilla vacía emitida como «sin pesar» (el defecto del 15/11) el
   escenario de la API da el **mismo total** y lo que cambia es la atribución por mes (oct 30 en vez de 25, nov 10 en
   vez de 13) con ajustes inventados de +5/−3/−2. Un test que compare solo la suma lo da por bueno.
+- **Las DOS mutaciones que NO se cazaban, cerradas el 16/11** (las dos daban 0, o sea que sus reglas vivían solo en
+  un comentario): el crédito agrupado **por FICHA** en vez de por casilla daba **0 de 1161** y hoy tumba **4 en
+  shared + 8 en la API** (el camino 12, una ficha con dos rollos abiertos a la vez, es el que lo caza: con el
+  crédito por ficha el segundo rollo PISA al primero y septiembre da −6); y `pesado` sin `v.sinPrecio === 0` daba
+  **0 de 1449** y hoy tumba **1**.
 - **Mutaciones y cuántos tumba cada una**: el ajuste `times(2)` **12**; `min` → `max` (el crédito puede subir) **15**;
   el crédito naciendo sin exigir que el mes anterior lo tuviera **presente** **4**; la clave que no viaja dejando su
   crédito colgado **1**; y en la API, la casilla vacía emitida como «sin pesar» **4**.
