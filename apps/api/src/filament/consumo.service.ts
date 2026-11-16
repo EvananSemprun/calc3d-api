@@ -202,7 +202,7 @@ export class ConsumoService {
       consumo: toMoney(consumo),
       filamentoEnEstante: toMoney(comprado.minus(consumo)),
       mesesCompletos: completos,
-      mesesSinContar: mesesSinContar(meses.map((m) => m.mes), completos, desde, hasta),
+      mesesSinContar: mesesSinContar(meses.map((m) => m.mes), completos, compras, desde, hasta),
       ajustePorMedicion: toMoney(adentro.reduce((s, c) => s.plus(c.ajuste), D(0))),
       // ⚠️ ALARMA, no tope. Un consumo negativo no existe: es un conteo mal
       // tipeado (un dígito de más en los sellados) que de otro modo FABRICARÍA
@@ -281,52 +281,69 @@ function sumaDeCompras(compras: CompraDeFilamento[], desde: Date | null, hasta: 
 }
 
 /**
- * Los meses del rango cuyo filamento NO se cuenta.
+ * Los meses del rango cuyo filamento NO se cuenta Y que tienen algo que contar.
  *
  * Un mes calendario del rango está cubierto si el cierre que lo CONSUME
  * —el primer mes de la cadena que no sea anterior— cae entero dentro del rango:
  * un mes sin conteo (septiembre sin cerrar) lo absorbe el cierre siguiente.
  * Sin ese cierre adentro, o sin cierre posterior (el tramo abierto), no hay
  * consumo que deducir y las compras de ese mes quedan en el estante.
- * Los extremos `null` se recortan a la cadena (todo lo anterior al primer
- * cierre entra en él; lo posterior al tramo abierto no existe todavía).
+ *
+ * ⚠️ **SE ENCIENDE POR LO QUE QUEDÓ AFUERA, NO POR EL CALENDARIO**: un mes sin
+ * cubrir pero SIN compras en el rango no deja nada fuera del número, así que no
+ * se lista. Avisar de la nada enseña a ignorar el aviso; y no avisar de una
+ * compra que se salió del número es el silencio que esta fase persigue. Con
+ * esto `tramosSueltos` y la redacción de la nota salen del MISMO dato.
+ *
+ * Los extremos `null` se recortan a la cadena por la derecha (lo posterior al
+ * tramo abierto no existe todavía). Por la izquierda NO: antes del primer
+ * cierre puede haber compras que ningún mes consume, y recortarlas las hacía
+ * desaparecer del número sin decirlo. El recorrido es numérico (`mesesEntre`),
+ * no de texto: ver ahí.
  */
-function mesesSinContar(cadena: string[], completos: string[], desde: Date | null, hasta: Date | null): string[] {
+function mesesSinContar(
+  cadena: string[],
+  completos: string[],
+  compras: CompraDeFilamento[],
+  desde: Date | null,
+  hasta: Date | null,
+): string[] {
   if (cadena.length === 0) return [];
-  const clave = (d: Date) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
-  const siguiente = (m: string) => clave(new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 1)));
-  // ⚠️ LOS DOS EXTREMOS SE RECORTAN A LA CADENA, Y NO ES UNA OPTIMIZACIÓN:
-  // SIN ESTO, `?to=9999-12-31` CUELGA LA API. La fecha pasa el schema porque el
-  // 31 de diciembre de 9999 existe en el calendario.
-  // El mecanismo exacto, MEDIDO: `siguiente` da por hecho un año de CUATRO
-  // dígitos (`slice(0, 4)` y `slice(5, 7)`). Con `'9999-12'` devuelve
-  // `'10000-01'`, de cinco dígitos — y de ahí `slice(0, 4)` lee `'1000'` y
-  // `slice(5, 7)` lee `'-0'`, así que el paso siguiente **retrocede a
-  // `'1000-01'`**. O sea que el recorrido no avanza hacia el fin: CICLA
-  // (1000 → 9999 → 10000 → 1000 → …). Comprobado: 5.000.000 de iteraciones sin
-  // salir, y a esa altura iba por el año 4689.
-  // No se cuelga en silencio para siempre: `sin` crece ~108.000 meses por
-  // vuelta hasta reventar la memoria. En jest eso tardó **779 segundos** — y
-  // el proceso es de un solo hilo, así que mientras tanto la API entera no
-  // responde.
-  // Es la TERCERA vez que comparar meses como texto muerde en este repo —ver
-  // `CashBalanceQuerySchema` y `printers/readings`— y recortar es además lo
-  // correcto: fuera de la cadena no hay conteos ni compras que atribuir.
-  const primero = cadena[0];
+  const clave = (d: Date) => `${String(d.getUTCFullYear()).padStart(4, '0')}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
   const ultimo = cadena[cadena.length - 1];
-  const inicio = mayor(desde ? clave(desde) : primero, primero);
+  const inicio = desde ? clave(desde) : cadena[0];
   const fin = menor(hasta ? clave(hasta) : ultimo, ultimo);
-  const sin: string[] = [];
-  for (let m = inicio; m <= fin; m = siguiente(m)) {
-    // `completos` nunca incluye el tramo abierto, así que un dueño abierto o inexistente cae acá.
-    // ⚠️ El tramo ABIERTO entra a propósito: con «Todo» y con «Este mes» la nota
-    // queda siempre visible, y es deliberado — es la explicación de la regla
-    // («lo que compraste este mes está en el estante, no restado»), no una
-    // alarma. La alarma (consumo negativo) es otra, va en rojo y es rara.
-    const dueno = cadena.find((c) => c >= m);
-    if (!dueno || !completos.includes(dueno)) sin.push(m);
+  const compradoEnElMes = new Map<string, number>();
+  for (const c of compras) {
+    if ((desde !== null && c.date < desde) || (hasta !== null && c.date > hasta)) continue;
+    const m = clave(c.date);
+    compradoEnElMes.set(m, (compradoEnElMes.get(m) ?? 0) + c.amount);
   }
-  return sin;
+  return mesesEntre(inicio, fin).filter((m) => {
+    const dueno = cadena.find((c) => c >= m);
+    const sinCubrir = !dueno || !completos.includes(dueno);
+    return sinCubrir && (compradoEnElMes.get(m) ?? 0) !== 0;
+  });
+}
+
+/**
+ * Los meses `AAAA-MM` de `inicio` a `fin`, ambos inclusive.
+ *
+ * ⚠️ Aritmética con enteros, NO con el texto: el paso anterior daba por hecho un
+ * año de cuatro dígitos (`slice(0, 4)`), así que de `'9999-12'` pasaba a
+ * `'10000-01'` y de ahí RETROCEDÍA a `'1000-01'`: el recorrido ciclaba y
+ * `?to=9999-12-31` colgaba la API entera. Acá no hay forma de retroceder.
+ */
+export function mesesEntre(inicio: string, fin: string): string[] {
+  const indice = (m: string) => {
+    const [a, mes] = m.split('-').map(Number);
+    return a * 12 + (mes - 1);
+  };
+  const meses: string[] = [];
+  for (let i = indice(inicio); i <= indice(fin); i++) {
+    meses.push(`${String(Math.floor(i / 12)).padStart(4, '0')}-${String((i % 12) + 1).padStart(2, '0')}`);
+  }
+  return meses;
 }
 
 const mayor = (a: string, b: string) => (a > b ? a : b);

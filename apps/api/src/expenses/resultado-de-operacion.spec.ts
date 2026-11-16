@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { RangoQuerySchema } from '@calc3d/shared';
-import { ConsumoService } from '../filament/consumo.service';
+import { ConsumoService, mesesEntre } from '../filament/consumo.service';
 import { AHORA, ORG, OTRA_ORG, dia, escenarioDeInventario } from '../filament/escenario-de-inventario';
 import { PrintersService } from '../printers/printers.module';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
@@ -39,7 +39,11 @@ function armar(opciones: Parameters<typeof escenarioDeInventario>[0] = {}) {
       // Una venta de OTRA organización: nunca debe entrar.
       { organizationId: OTRA_ORG, date: dia('2026-09-12'), amount: '5000' },
     ]),
-    payment: conFecha([{ organizationId: ORG, date: dia('2026-10-15'), amount: '200' }]),
+    payment: conFecha([
+      { organizationId: ORG, date: dia('2026-10-15'), amount: '200' },
+      // Un abono de OTRA organización: nunca debe entrar.
+      { organizationId: OTRA_ORG, date: dia('2026-10-15'), amount: '7000' },
+    ]),
     printer: { findMany: jest.fn().mockResolvedValue([IMPRESORA]) },
   };
   const consumo = new ConsumoService(prisma as never);
@@ -49,6 +53,7 @@ function armar(opciones: Parameters<typeof escenarioDeInventario>[0] = {}) {
     detalleDeRango: (o: string, d: Date | null, h: Date | null) => consumo.detalleDeRango(o, d, h, { ahora: AHORA }),
   };
   return {
+    base,
     resultado: new ResultadoDeOperacionService(prisma as never, alFijo as never),
     recovery: new PrintersService(prisma as never, alFijo as never),
   };
@@ -83,16 +88,12 @@ describe('GET /expenses/resultado', () => {
     expect(r.mesesSinContar).toEqual(['2026-09']);
   });
 
-  // ⚠️ REGRESIÓN DE UN CUELGUE, no de una cuenta. Sin recortar los extremos a
-  // la cadena, el recorrido de meses CICLA: `siguiente` supone un año de cuatro
-  // dígitos, así que de `'9999-12'` pasa a `'10000-01'` y de ahí **retrocede a
-  // `'1000-01'`**, para siempre. El 31/12/9999 pasa el schema porque existe en
-  // el calendario.
-  // ⚠️ **Este test SÍ falla sin el arreglo, pero tarda ~13 minutos en hacerlo**
-  // (medido: 779 s), porque lo que lo corta es que la lista de meses agote la
-  // memoria, no el `timeout` — jest no puede interrumpir un bucle sincrónico.
-  // Si lo vas a reproducir, corré SOLO este archivo y esperá eso; en una
-  // corrida completa se lee como que el proceso se colgó.
+  // ⚠️ REGRESIÓN DE UN CUELGUE, no de una cuenta. `?to=9999-12-31` pasa el schema
+  // (existe en el calendario) y el recorrido de meses CICLABA: el paso daba por
+  // hecho un año de cuatro dígitos y de '9999-12' retrocedía a '1000-01'.
+  // La causa raíz está cerrada (el recorrido es numérico, `mesesEntre`) y
+  // `mesesEntre` tiene su propio test más abajo; este fija el comportamiento de
+  // punta a punta y falla en milisegundos, no en minutos.
   it(
     'una fecha absurda (9999) no cuelga la API: los extremos se recortan a la cadena',
     async () => {
@@ -105,6 +106,14 @@ describe('GET /expenses/resultado', () => {
     },
     5000,
   );
+
+  it('mesesEntre no cicla ni retrocede en el borde de los cuatro dígitos', () => {
+    expect(mesesEntre('9999-11', '9999-12')).toEqual(['9999-11', '9999-12']);
+    expect(mesesEntre('2026-11', '2027-02')).toEqual(['2026-11', '2026-12', '2027-01', '2027-02']);
+    expect(mesesEntre('2026-11', '2026-10')).toEqual([]);
+    // El recorrido completo del calendario: lo que antes ciclaba.
+    expect(mesesEntre('0001-01', '9999-12')).toHaveLength(9999 * 12);
+  });
 
   it('el mes entero pero SIN cerrar tampoco cuenta: sus compras quedan en el estante y lo dice', async () => {
     const r = await armar().resultado.resultado(ORG, '2026-11-01', '2026-11-30');
@@ -175,6 +184,45 @@ describe('GET /expenses/resultado', () => {
     const r = await armar({ pesarOctubre: true }).resultado.resultado(ORG, '2026-08-01', '2026-09-30');
 
     expect(r.ajustePorMedicion).toBe(0);
+  });
+});
+
+describe('qué se enciende: lo que quedó AFUERA, no el calendario', () => {
+  it('un rango con compras fuera de todo mes contado dice cuál, aunque su mes sea anterior al primer cierre', async () => {
+    const { base, resultado } = armar();
+    // El primer cierre pasa a ser septiembre: agosto deja de tener conteo, y se agrega una compra de $40 en julio.
+    const e = base.estado();
+    e.stockMonth = e.stockMonth.filter((m: { id: string }) => m.id !== 'sm8');
+    e.stockCount = e.stockCount.filter((c: { id: string }) => c.id !== 'c8');
+    e.expense.push({ ...e.expense[0], id: 'eJul', amount: 40, date: dia('2026-07-10') });
+
+    const r = await resultado.resultado(ORG, '2026-07-01', '2026-07-31');
+
+    // Esos $40 salen del número (quedan en el estante): tiene que decirlo.
+    expect(r.filamentoEnEstante).toBe(40);
+    expect(r.tramosSueltos).toBe(true);
+    expect(r.mesesSinContar).toEqual(['2026-07']);
+  });
+
+  it('un tramo suelto SIN compras adentro no avisa de la nada', async () => {
+    // 11–30 de septiembre: no es un mes entero, pero la compra de septiembre fue el día 10 (afuera del rango).
+    const r = await armar().resultado.resultado(ORG, '2026-09-11', '2026-09-30');
+
+    expect(r.filamentoEnEstante).toBe(0);
+    expect(r.tramosSueltos).toBe(false);
+    expect(r.mesesSinContar).toEqual([]);
+  });
+
+  it('tramosSueltos y mesesSinContar salen del mismo dato: nunca uno sin el otro', async () => {
+    for (const [d, h] of [
+      ['2026-09-05', '2026-09-15'],
+      ['2026-09-11', '2026-09-30'],
+      ['2026-11-01', '2026-11-30'],
+      ['2026-09-01', '2026-10-31'],
+    ] as const) {
+      const r = await armar().resultado.resultado(ORG, d, h);
+      expect(r.tramosSueltos).toBe(r.mesesSinContar.length > 0);
+    }
   });
 });
 

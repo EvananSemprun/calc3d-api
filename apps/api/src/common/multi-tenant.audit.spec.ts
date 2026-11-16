@@ -10,6 +10,8 @@ import { CashAccountsService } from '../cash/cash-accounts.service';
 import { GoalsService } from '../goals/goals.module';
 import { LoansService } from '../loans/loans.module';
 import { FilamentService } from '../filament/filament.service';
+import { ResultadoDeOperacionService } from '../expenses/resultado-de-operacion.service';
+import { escenarioDeInventario, AHORA } from '../filament/escenario-de-inventario';
 
 /**
  * Auditoría multi-tenant: cada lectura por id DEBE filtrar también por
@@ -540,5 +542,58 @@ describe('TiposDeCarreteService (tipos de carrete)', () => {
     const propia = montar();
     await new TiposDeCarreteService(propia as never).remove(OTHER, 't1');
     expect(propia.tipoDeCarrete.delete).toHaveBeenCalled();
+  });
+});
+
+/**
+ * `GET /expenses/resultado` lee ventas, abonos, gastos y compras de filamento
+ * de UNA organización. Sin el `organizationId` en cualquiera de las cuatro
+ * lecturas, el Dashboard de un negocio sumaría la plata de otro: los ingresos
+ * pasaban de 100 a 7.877 con el mock que se porta como Postgres.
+ *
+ * Cada test viene con su HERMANO alcanzable: la otra organización SÍ ve lo suyo
+ * (si no, un servicio que devolviera siempre vacío pasaría igual).
+ */
+describe('Aislamiento multi-tenant — resultado de la operación', () => {
+  type Fila = { organizationId: string; date: Date; amount: string };
+  const filtrada = (filas: Fila[]) => ({
+    findMany: jest.fn(async ({ where }: { where?: { organizationId?: string } } = {}) =>
+      filas.filter((f) => !where?.organizationId || f.organizationId === where.organizationId),
+    ),
+  });
+  const dia = (iso: string) => new Date(`${iso}T00:00:00Z`);
+
+  function armar() {
+    const base = escenarioDeInventario();
+    const prisma = {
+      ...base.prisma,
+      sale: filtrada([
+        { organizationId: ORG, date: dia('2026-09-12'), amount: '60' },
+        { organizationId: OTHER, date: dia('2026-09-12'), amount: '5000' },
+      ]),
+      payment: filtrada([
+        { organizationId: ORG, date: dia('2026-10-15'), amount: '40' },
+        { organizationId: OTHER, date: dia('2026-10-15'), amount: '7000' },
+      ]),
+    };
+    const consumo = new ConsumoService(prisma as never);
+    const alFijo = { detalleDeRango: (o: string, d: Date | null, h: Date | null) => consumo.detalleDeRango(o, d, h, { ahora: AHORA }) };
+    return new ResultadoDeOperacionService(prisma as never, alFijo as never);
+  }
+
+  it('los ingresos son solo de la organización que pregunta (ventas + abonos)', async () => {
+    const r = await armar().resultado(ORG);
+    expect(r.ingresos).toBe(100); // 60 + 40, no 12.100
+  });
+
+  it('el hermano: la otra organización SÍ ve lo suyo', async () => {
+    const r = await armar().resultado(OTHER);
+    expect(r.ingresos).toBe(12000); // 5.000 + 7.000
+  });
+
+  it('los gastos operativos no incluyen los de otra organización', async () => {
+    // Los de ORG: $260 de gastos − $70 de filamento en el estante. La compra ajena de $999 no entra.
+    const r = await armar().resultado(ORG);
+    expect(r.gastosOperativos).toBe(190);
   });
 });
