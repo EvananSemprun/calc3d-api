@@ -110,10 +110,30 @@ export interface OpcionesDelEscenario {
    * Usar con un `ahora` de diciembre.
    */
   terminarRollo?: boolean;
+  /**
+   * EL ROLLO SE ABRE DE UN SELLADO Y SE PESA EN EL ACTO, sin pasar nunca por «sin
+   * pesar», y se pesa DOS VECES antes de terminarse. Cinco cierres (ago → dic):
+   * agosto y septiembre con 0 empezados (4 y 6 sellados), octubre con 1 empezado
+   * en 500 g (4 sellados), noviembre con el mismo rollo en 200 g (6 sellados) y
+   * diciembre con el rollo terminado (6 sellados). Usar con un `ahora` de enero.
+   *
+   * ⚠️ **Las DOS mediciones son el punto**: con una sola, el ciclo del arreglo del
+   * 15/11 cerraba igual y el defecto no se veía. Con dos, ese arreglo liberaba el
+   * ÚLTIMO peso ($2) en vez del primero ($5) y dejaba un residuo de −$3 por ciclo,
+   * recurrente. Un rollo que nunca se dio por perdido NO puede generar ajuste.
+   */
+  abreYPesaEnElActo?: boolean;
 }
 
 export function escenarioDeInventario(opciones: OpcionesDelEscenario = {}): BaseFalsa {
-  const { pesarOctubre = false, sinSeptiembre = false, variado = false, sellados = 4, terminarRollo = false } = opciones;
+  const {
+    pesarOctubre = false,
+    sinSeptiembre = false,
+    variado = false,
+    sellados = 4,
+    terminarRollo = false,
+    abreYPesaEnElActo = false,
+  } = opciones;
   return baseFalsa({
     material: [
       { id: 'm1', organizationId: ORG, name: 'PLA Negro', type: 'PLA', brand: 'Sunlu', color: 'Negro', rollPrice: 10, rollGrams: 1000, status: 'ACTIVE' },
@@ -136,9 +156,19 @@ export function escenarioDeInventario(opciones: OpcionesDelEscenario = {}): Base
       cierre('sm8', '2026-08-01', '2026-09-02'),
       ...(sinSeptiembre ? [] : [cierre('sm9', '2026-09-01', '2026-10-02')]),
       cierre('sm10', '2026-10-01', '2026-11-02'),
-      ...(terminarRollo ? [cierre('sm11', '2026-11-01', '2026-12-02')] : []),
+      ...(terminarRollo || abreYPesaEnElActo ? [cierre('sm11', '2026-11-01', '2026-12-02')] : []),
+      ...(abreYPesaEnElActo ? [cierre('sm12', '2026-12-01', '2027-01-02')] : []),
     ],
-    stockCount: [
+    stockCount: abreYPesaEnElActo
+      ? [
+          // Nadie abrió nada hasta octubre: los rollos que quedan están sellados.
+          conteo('c8', '2026-08-01', 4, 0, null),
+          conteo('c9', '2026-09-01', 6, 0, null),
+          conteo('c10', '2026-10-01', 4, 1, 500), // se abre uno y se pesa el MISMO mes
+          conteo('c11', '2026-11-01', 6, 1, 200), // se vuelve a pesar
+          conteo('c12', '2026-12-01', 6, 0, null), // y se termina
+        ]
+      : [
       conteo('c8', '2026-08-01', 3, 1, null),
       ...(sinSeptiembre ? [] : [conteo('c9', '2026-09-01', 4, 1, null)]),
       conteo('c10', '2026-10-01', sellados, 1, pesarOctubre ? 500 : null),

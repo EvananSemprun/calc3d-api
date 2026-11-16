@@ -29,7 +29,10 @@
  *    (que llama a ConsumoService en `recovery()`) pasaba en verde, justo donde
  *    más probable es que nazca.
  *  - está en `EXENCIONES`, que es POR USO (archivo + patrón + trozo de código)
- *    y lleva su razón escrita. Nunca por archivo entero a ciegas.
+ *    y lleva su razón escrita. **Nunca por archivo entero a ciegas**, y eso ya no es
+ *    una promesa de la cabecera: `uso` es OBLIGATORIO y hay un test que lo exige.
+ *    Hasta el 16/11 cinco de las trece exenciones no lo tenían — o sea que eran por
+ *    archivo + patrón a ciegas, justo lo que este párrafo prometía no hacer.
  *
  * ⚠️ Cada exención tiene que seguir USÁNDOSE: si el código que justificaba
  * desaparece, el test de «exenciones vivas» se pone rojo. Una exención que
@@ -76,7 +79,18 @@ const PATRONES: { nombre: string; re: RegExp }[] = [
   {
     nombre: 'resta ingresos - gastos',
     // Sin `\b` al principio: así también entra `totalCobrado` o `p.totalGastado`. Sinónimos: egreso, costo, salida.
-    re: /(ingreso|income|revenue|cobrad|vendid|factur)\w*\s*-\s*[\w.]*(gast|expense|egreso|costo|salida)/gi,
+    // ⚠️ `venta` está en la lista porque es EL nombre que usa el código de este repo
+    // (`Dashboard.tsx`, `printers.module.ts`, `resultado-de-operacion.service.ts`) y
+    // `vendid` NO matchea «ventas»: medido el 15/11, `return ventas - gastos;` en un
+    // método nuevo de `printers.module.ts` pasaba el barrido en VERDE 31/31.
+    // El tramo `[-+]` del medio ve las restas con escalas (`ingresos - x - gastos`) y las
+    // sumas de por medio (`ventas + abonos - gastos`); el `\(?` ve `ingresos - (gastos + 1)`.
+    re: /(ingreso|income|revenue|cobrad|vendid|venta|factur)\w*(?:\s*[-+]\s*[\w.]{1,40}){0,4}?\s*-\s*\(?\s*[\w.]*(gast|expense|egreso|costo|salida)/gi,
+  },
+  {
+    // La API cuenta con decimal.js, así que la resta se puede escribir sin el operador.
+    nombre: 'resta ingresos - gastos con decimal.js',
+    re: /(ingreso|income|revenue|cobrad|vendid|venta|factur)\w*\s*\)?\s*\.\s*minus\s*\(\s*\w*\(?\s*[\w.]*(gast|expense|egreso|costo|salida)/gi,
   },
 ];
 
@@ -94,11 +108,13 @@ export const EXENCIONES: Exencion[] = [
   {
     archivo: 'apps/api/src/filament/consumo.service.ts',
     patron: 'lectura de gastos',
+    uso: /materialId\s*:\s*\{\s*not\s*:\s*null/,
     razon: 'Es el DUEÑO de la regla: acá se lee la compra de filamento (materialId e isInvestment: false) para calcular el consumo.',
   },
   {
     archivo: 'apps/api/src/filament/consumo.service.ts',
     patron: 'isInvestment: false en un where',
+    uso: /materialId/,
     razon: 'Es el DUEÑO de la regla: define qué es una compra de filamento para el resultado.',
   },
   {
@@ -148,16 +164,30 @@ export const EXENCIONES: Exencion[] = [
   {
     archivo: 'apps/api/prisma/import-filamento.mjs',
     patron: 'lectura de gastos',
+    uso: /materialId\s*:\s*\{\s*not\s*:\s*null/,
     razon: 'Script de carga inicial (ensayo por defecto): lee los gastos para VERIFICAR contra el Excel, no calcula el resultado.',
   },
   {
     archivo: 'apps/api/prisma/import-gastos.mjs',
     patron: 'lectura de gastos',
-    razon: 'Script de carga inicial (ensayo por defecto): suma lo cargado para VERIFICAR contra el Excel, no calcula el resultado.',
+    uso: /_sum\s*:\s*\{\s*amount\s*:\s*true\s*\}/,
+    razon: 'Script de carga inicial (ensayo por defecto): suma TODO el ledger para VERIFICAR contra el Excel, no calcula el resultado.',
+  },
+  {
+    // ⚠️ El segundo lector del MISMO script, y necesita su propia exención: al pasar
+    // la de arriba a ser POR USO, este dejó de estar perdonado y el barrido lo nombró
+    // (`import-gastos.mjs:73`). Es exactamente lo que el `uso` viene a hacer visible.
+    archivo: 'apps/api/prisma/import-gastos.mjs',
+    patron: 'lectura de gastos',
+    uso: /component\s*:\s*\{\s*name/,
+    razon:
+      'Mismo script: suma los gastos de UN insumo por su nombre para verificar que la fila del Excel ya estaba ' +
+      'cargada antes de saltarla. No arma «ingresos − gastos».',
   },
   {
     archivo: 'packages/shared/src/calc/cash.ts',
     patron: 'filtro de operativos a mano',
+    uso: /payer !== 'EXTERNAL_LENDER'/,
     razon:
       'Es el motor de CAJA (businessCash): ahí un gasto operativo es plata que salió, y Caja NO aplica la regla ' +
       'del inventario (decisión del spec). Restarle el consumo contaría dos veces.',
@@ -183,11 +213,18 @@ export interface Hallazgo {
 
 /**
  * El código que una exención por uso puede mirar: para una LECTURA (`expense.findMany(`) es la llamada entera,
- * hasta su paréntesis de cierre; para el resto, 300 caracteres. Con un recorte fijo, un lector infractor
- * pegado a uno exento heredaba su permiso por mirar el código del vecino.
+ * hasta su paréntesis de cierre; para el resto, **lo que queda de SU línea**. Con un recorte fijo, un lector
+ * infractor pegado a uno exento heredaba su permiso por mirar el código del vecino.
+ *
+ * ⚠️ Eran 300 caracteres también para lo que no es una lectura, y eso ya era un agujero latente: un segundo
+ * hallazgo escrito dentro de esos 300 caracteres heredaba el permiso del primero. No mordía solo porque
+ * ninguna exención con `uso` era de un patrón que no fuera lectura — y la de `cash.ts` ahora lo es.
  */
 function contextoDe(limpio: string, inicio: number, coincidencia: string): string {
-  if (!coincidencia.endsWith('(')) return limpio.slice(inicio, inicio + 300);
+  if (!coincidencia.endsWith('(')) {
+    const fin = limpio.indexOf('\n', inicio);
+    return limpio.slice(inicio, fin === -1 ? limpio.length : fin);
+  }
   let nivel = 1;
   let i = inicio + coincidencia.length;
   while (i < limpio.length && nivel > 0) {
@@ -284,6 +321,16 @@ describe('el detector del inventario (sin esto, un inventario que no ve nada pas
     ['const utilidad = ingresos - gastosOperativos;'],
     ['const accumulatedProfit = round2(income - operatingExpenses);'],
     ['const neto = resultado.ingresos - resultado.gastosOperativos;'],
+    // ⚠️ Los cuatro que el barrido NO veía, medidos sobre los archivos reales el 15/11.
+    // `ventas` es EL nombre que usa el código y `vendid` no lo matchea: en un método nuevo de
+    // `printers.module.ts`, `return ventas - gastos;` pasaba en VERDE 31/31.
+    ['    return ventas - gastos;'],
+    ['const utilidadDeLaPantalla = ventas - gastosOperativos;'],
+    ['const neto = ventas + abonos - gastos;'],
+    ['const x = ingresos - diseno - gastos;'],
+    ['const x = ingresos - (gastos + 1);'],
+    ['const x = D(ingresos).minus(gastos);'],
+    ['const x = totalCobrado.minus(D(totalGastado));'],
   ])('caza %j', (codigo) => {
     expect(hallazgosEn('x.ts', codigo).length).toBeGreaterThan(0);
   });
@@ -371,6 +418,21 @@ describe('el detector del inventario (sin esto, un inventario que no ve nada pas
     expect(infraccionesEn(f, 'const utilidad = ingresos - gastosOperativos;').length).toBeGreaterThan(0);
   });
 
+  /**
+   * ⚠️ El `uso` de un patrón que NO es una lectura mira SOLO lo que queda de su línea.
+   * Con los 300 caracteres que había, un hallazgo escrito ARRIBA del que se quiso
+   * perdonar heredaba el permiso por alcanzar a leer el código del vecino.
+   */
+  it('una exención que no es de una lectura no se hereda desde la línea de al lado', () => {
+    const codigo = [
+      'const otro = (e: Gasto) => !e.isInvestment;',
+      "const operativo = (e: Gasto) => !e.isInvestment && e.payer !== 'EXTERNAL_LENDER' && !e.fromInvoice;",
+    ].join('\n');
+
+    const infracciones = infraccionesEn('packages/shared/src/calc/cash.ts', codigo);
+    expect(infracciones.map((h) => h.linea)).toEqual([1]); // el de la línea 2 sigue exento
+  });
+
   it('la exención de Caja no se hereda por parecido de nombre ni en otra carpeta', () => {
     expect(
       infraccionesEn('apps/api/src/otra/datos-de-caja-2.ts', 'prisma.expense.findMany({ where })').length,
@@ -426,5 +488,12 @@ describe('inventario: nadie suma los gastos por fuera de ConsumoService', () => 
 
   it('toda exención trae su razón escrita', () => {
     for (const e of EXENCIONES) expect(e.razon.trim().length).toBeGreaterThan(30);
+  });
+
+  // ⚠️ Sin esto, la cabecera promete «nunca por archivo entero a ciegas» y nada lo
+  // sostiene: una exención sin `uso` perdona TODO hallazgo de ese patrón en el archivo,
+  // incluido uno que nazca mañana al lado del que se quiso perdonar.
+  it('toda exención es POR USO (ninguna perdona el archivo entero)', () => {
+    expect(EXENCIONES.filter((e) => !e.uso).map((e) => `${e.archivo} [${e.patron}]`)).toEqual([]);
   });
 });

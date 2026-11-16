@@ -158,8 +158,8 @@ export class ConsumoService {
         inventarioFinal: c.inventarioFinal,
         consumo: esAbierto ? null : c.consumo,
         ajuste: esAbierto ? null : c.ajuste,
-        rollosPesados: esAbierto ? 0 : c.rollosPesados,
-        rollosSinPesar: esAbierto ? 0 : c.rollosSinPesar,
+        rollosConCreditoNuevo: esAbierto ? 0 : c.rollosConCreditoNuevo,
+        rollosConCreditoLiberado: esAbierto ? 0 : c.rollosConCreditoLiberado,
       };
     });
   }
@@ -285,25 +285,34 @@ export class ConsumoService {
         { clave: `${c.materialId}:running`, rollos: c.running, gramos: c.runningGramos },
       ];
       for (const x of casillas) {
-        // ⚠️ La casilla VACÍA también se emite (valor 0, sin pesar), siempre que la
-        // ficha tenga fila de conteo este mes. Si se omitiera, un rollo que se pesó
-        // un mes y se TERMINÓ al siguiente dejaba su clave en un solo mes y
-        // `consumoPorMes` (que solo compara claves presentes en los dos) nunca
-        // revertía el `+v` del ajuste: gasto reconocido dos veces. Con la clave en
-        // los dos meses, al terminarse da −v y cancela. Unir fichas sigue sin
-        // generar ajuste: `unir` borra las filas de TODOS los meses, así que la
-        // clave no queda en ninguno.
+        // ⚠️ SON TRES ESTADOS Y LOS TRES SE EMITEN, cada uno con su `presente`.
+        // Fundir «la casilla no tiene rollos» con «hay rollo y nadie lo pesó» —que
+        // es lo que se hizo el 15/11— borra la diferencia de la que depende el
+        // crédito del ajuste: un rollo abierto desde un sellado y pesado en el acto
+        // se leía como «valor que apareció de la nada» y costaba un gasto fantasma
+        // de casi un rollo entero, cada vez (ver la cabecera de `consumoPorMes`).
+        //
+        // La casilla VACÍA se emite igual, con `presente: false`, siempre que la
+        // ficha tenga fila de conteo este mes: así la clave sigue en la cadena y su
+        // crédito se libera en vez de quedar colgado.
         if (x.rollos <= 0) {
-          abiertos.push({ clave: x.clave, valor: 0, pesado: false });
+          abiertos.push({ clave: x.clave, valor: 0, presente: false, pesado: false });
           continue;
         }
+        // Hay rollo y nadie lo pesó: vale 0, pero está PRESENTE, y por eso su valor
+        // perdido puede generar crédito cuando se lo pese.
         if (x.gramos === null || x.gramos === undefined) {
-          abiertos.push({ clave: x.clave, valor: 0, pesado: false });
+          abiertos.push({ clave: x.clave, valor: 0, presente: true, pesado: false });
           continue;
         }
         // Los gramos ya son el neto congelado: el «carrete» que se descuenta es 0.
         const v = valorDelInventario([ficha(c, { pesados: [{ pesoEnBalanza: x.gramos, pesoDelCarrete: 0 }] })]);
-        abiertos.push({ clave: x.clave, valor: v.total, pesado: v.rollosSinPesar === 0 && v.sinPrecio === 0 });
+        abiertos.push({
+          clave: x.clave,
+          valor: v.total,
+          presente: true,
+          pesado: v.rollosSinPesar === 0 && v.sinPrecio === 0,
+        });
       }
     }
     return { sellados, abiertos };

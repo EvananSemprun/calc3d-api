@@ -1,4 +1,4 @@
-import { consumoPorMes, type MesDeInventario } from '@calc3d/shared';
+import { consumoPorMes } from '@calc3d/shared';
 import { ConsumoService } from './consumo.service';
 import { AHORA, ORG, OTRA_ORG, dia, escenarioDeInventario } from './escenario-de-inventario';
 
@@ -14,25 +14,6 @@ import { AHORA, ORG, OTRA_ORG, dia, escenarioDeInventario } from './escenario-de
  * (ago 70 · sep 10 · oct 10, noviembre abierto), no de producción.
  */
 const servicio = (b: ReturnType<typeof escenarioDeInventario>) => new ConsumoService(b.prisma as never);
-
-/**
- * Σ ajustes calculado desde las ENTRADAS (los rollos de cada mes), nunca leído de
- * la salida de `consumoPorMes`: leyéndolo de la salida, un signo invertido
- * cumpliría la igualdad igual. Es la misma regla que `consumo-de-filamento.spec.ts`.
- */
-function ajustesDesdeLasEntradas(meses: MesDeInventario[]): number {
-  let total = 0;
-  meses.forEach((m, i) => {
-    const previo = i > 0 ? meses[i - 1] : null;
-    for (const r of m.abiertos) {
-      const antes = previo?.abiertos.find((x) => x.clave === r.clave);
-      if (!antes) continue;
-      if (r.pesado && !antes.pesado) total += r.valor;
-      if (!r.pesado && antes.pesado) total -= antes.valor;
-    }
-  });
-  return Math.round(total * 100) / 100;
-}
 
 describe('ConsumoService.mesesDeInventario', () => {
   it('agosto $70 · septiembre $10 · octubre $10, y noviembre abierto $0 con sus $30 en el estante', async () => {
@@ -59,8 +40,10 @@ describe('ConsumoService.mesesDeInventario', () => {
     expect(octubre.sellados).toBe(40);
     // La casilla `running` (vacía) también se emite: ver «un rollo que se pesó y después se TERMINÓ».
     expect(octubre.abiertos).toEqual([
-      { clave: 'm1:inUse', valor: 5, pesado: true },
-      { clave: 'm1:running', valor: 0, pesado: false },
+      { clave: 'm1:inUse', valor: 5, presente: true, pesado: true },
+      // La casilla `running` está VACÍA (`presente: false`), que NO es lo mismo que
+      // «hay rollo y nadie lo pesó»: de esa diferencia depende el crédito del ajuste.
+      { clave: 'm1:running', valor: 0, presente: false, pesado: false },
     ]);
   });
 
@@ -69,8 +52,10 @@ describe('ConsumoService.mesesDeInventario', () => {
     const octubre = meses.find((m) => m.mes === '2026-10')!;
 
     expect(octubre.abiertos).toEqual([
-      { clave: 'm1:inUse', valor: 0, pesado: false },
-      { clave: 'm1:running', valor: 0, pesado: false },
+      // Hay rollo y nadie lo pesó: vale 0 pero está PRESENTE, y por eso su valor
+      // perdido puede generar crédito el mes que se lo pese.
+      { clave: 'm1:inUse', valor: 0, presente: true, pesado: false },
+      { clave: 'm1:running', valor: 0, presente: false, pesado: false },
     ]);
   });
 
@@ -118,23 +103,34 @@ describe('ConsumoService.mesesDeInventario', () => {
   });
 });
 
-describe('ConsumoService — la identidad que hace que la regla esté bien', () => {
-  // Σ consumos = compras − inventario final + Σ ajustes.
-  // ⚠️ El plan decía «la igualdad que no caduca» y NO es verdad: sin el término
-  // de ajustes solo se cumple mientras ningún rollo cambie de estado de medición.
+/**
+ * EL TELESCOPADO — un chequeo del cableado, NO una prueba de la regla.
+ *
+ * ⚠️ `Σconsumos = compras − inventario final + Σajustes` es una **TAUTOLOGÍA
+ * algebraica** de la fórmula del consumo: se cumple para CUALQUIER ajuste,
+ * incluido uno roto (con el ajuste duplicado seguía dando `true`). El nombre que
+ * tenía antes —«la identidad que hace que la regla esté bien»— era justamente la
+ * confusión que dejó convivir el defecto con la suite en verde desde el día uno.
+ *
+ * Lo que sí tiene dientes acá es el **Σ ajustes clavado a mano** del `it.each`:
+ * ese número sale del escenario, no de la salida del motor. Y la conducta de la
+ * regla la fija la tabla de historias de rollo de
+ * `packages/shared/src/calc/consumo-de-filamento.spec.ts`.
+ */
+describe('ConsumoService — el telescopado y el Σ ajustes del escenario', () => {
   it.each([
     ['sin pesar ningún rollo (Σ ajustes = 0)', { pesarOctubre: false }, 0],
     ['con un rollo que pasa de sin pesar a pesado (Σ ajustes = 5)', { pesarOctubre: true }, 5],
-  ])('la suma de los consumos es compras − inventario final + Σ ajustes: %s', async (_t, opciones, ajusteEsperado) => {
+  ])('Σ ajustes da el número de papel y la suma telescopa: %s', async (_t, opciones, ajusteEsperado) => {
     const meses = await servicio(escenarioDeInventario(opciones)).mesesDeInventario(ORG, { ahora: AHORA });
     const consumos = consumoPorMes(meses);
 
     const sumaDeConsumos = consumos.reduce((s, c) => s + c.consumo, 0);
     const compras = meses.reduce((s, m) => s + m.compras, 0);
     const inventarioFinal = consumos.at(-1)!.inventarioFinal;
-    const ajustes = ajustesDesdeLasEntradas(meses);
+    const ajustes = consumos.reduce((s2, c) => s2 + c.ajuste, 0);
 
-    expect(ajustes).toBe(ajusteEsperado); // y está en papel, no leído de la salida
+    expect(ajustes).toBe(ajusteEsperado); // el número está en papel, en la tabla del it.each
     expect(Math.round(sumaDeConsumos * 100) / 100).toBe(Math.round((compras - inventarioFinal + ajustes) * 100) / 100);
   });
 });
@@ -150,8 +146,8 @@ describe('ConsumoService — un rollo que se pesó y después se TERMINÓ no se 
 
     // La casilla vacía de noviembre SE EMITE: sin la clave en los dos meses el ajuste no se revierte.
     expect(meses.find((m) => m.mes === '2026-11')!.abiertos).toEqual([
-      { clave: 'm1:inUse', valor: 0, pesado: false },
-      { clave: 'm1:running', valor: 0, pesado: false },
+      { clave: 'm1:inUse', valor: 0, presente: false, pesado: false },
+      { clave: 'm1:running', valor: 0, presente: false, pesado: false },
     ]);
     expect(consumos.slice(0, 4).map((c) => [c.mes, c.consumo, c.ajuste])).toEqual([
       ['2026-08', 70, 0],
@@ -163,15 +159,45 @@ describe('ConsumoService — un rollo que se pesó y después se TERMINÓ no se 
     // La igualdad ORIGINAL, sin el término de ajustes: el ciclo se cerró y los ajustes se cancelan.
     const sumaDeConsumos = consumos.reduce((s, c) => s + c.consumo, 0);
     const compras = meses.reduce((s, m) => s + m.compras, 0);
-    expect(ajustesDesdeLasEntradas(meses)).toBe(0);
+    expect(consumos.reduce((s, c) => s + c.ajuste, 0)).toBe(0);
     expect(sumaDeConsumos).toBe(compras - consumos.at(-1)!.inventarioFinal); // 90 = 160 − 70
     expect(sumaDeConsumos).toBe(90);
+  });
+
+  /**
+   * EL CAMINO QUE EL ARREGLO DEL 15/11 COBRABA COMO GASTO FANTASMA.
+   *
+   * El rollo se abre de un sellado y se pesa en el acto: su valor NUNCA se dio por
+   * perdido, así que no hay crédito que liberar y el ajuste es 0 en todos los meses.
+   * Los consumos van clavados a mano desde las entradas del escenario, y el estante
+   * final también (6 sellados × $10): leerlo de la salida volvería tautológico el test.
+   */
+  it('un rollo que se abre de un sellado y se pesa en el acto NO genera ajuste, y el estante final es el honesto', async () => {
+    const ENERO = dia('2027-01-10');
+    const s = servicio(escenarioDeInventario({ abreYPesaEnElActo: true }));
+    const filas = await s.tablaPorMes(ORG, { ahora: ENERO });
+
+    // I = 40, 60, 45, 62, 60. Compras por cierre: 100, 20, 10, 30, 0.
+    expect(filas.map((f) => [f.mes, f.consumo, f.ajuste])).toEqual([
+      ['2026-08', 60, 0], //   0 + 100 − 40
+      ['2026-09', 0, 0], //   40 +  20 − 60
+      ['2026-10', 25, 0], //  60 +  10 − 45  (se abre y se pesa: sin ajuste)
+      ['2026-11', 13, 0], //  45 +  30 − 62  (se vuelve a pesar: sin ajuste)
+      ['2026-12', 2, 0], //   62 +   0 − 60  (se termina: nada que revertir)
+      ['2027-01', null, null], // el tramo abierto no estima
+    ]);
+
+    // Σ consumos = 100, y el estante honesto son los 6 sellados: $60 de $160 comprados.
+    const rango = await s.consumoEnRango(ORG, null, null, { ahora: ENERO });
+    expect(rango.consumo).toBe(100);
+    expect(rango.filamentoEnEstante).toBe(60);
+    expect(rango.mesesConConsumoNegativo).toEqual([]);
   });
 
   it('el hermano: mientras el rollo pesado SIGUE en el estante, el ajuste sí queda (+5) y el estante lo descuenta', async () => {
     const meses = await servicio(escenarioDeInventario({ pesarOctubre: true })).mesesDeInventario(ORG, { ahora: AHORA });
 
-    expect(ajustesDesdeLasEntradas(meses)).toBe(5);
+    expect(consumoPorMes(meses).reduce((s, c) => s + c.ajuste, 0)).toBe(5);
   });
 });
 
@@ -321,8 +347,8 @@ describe('ConsumoService.tablaPorMes', () => {
 
     expect(abierto.consumo).toBeNull();
     expect(abierto.ajuste).toBeNull();
-    expect(abierto.rollosPesados).toBe(0);
-    expect(abierto.rollosSinPesar).toBe(0);
+    expect(abierto.rollosConCreditoNuevo).toBe(0);
+    expect(abierto.rollosConCreditoLiberado).toBe(0);
   });
 
   it('un rollo que se pesó: el ajuste va APARTE (+5), cuenta el rollo, y el consumo es 10 y no 15', async () => {
@@ -330,8 +356,8 @@ describe('ConsumoService.tablaPorMes', () => {
     const octubre = filas.find((f) => f.mes === '2026-10')!;
 
     expect(octubre.ajuste).toBe(5);
-    expect(octubre.rollosPesados).toBe(1);
-    expect(octubre.rollosSinPesar).toBe(0);
+    expect(octubre.rollosConCreditoNuevo).toBe(1);
+    expect(octubre.rollosConCreditoLiberado).toBe(0);
     // 40 + 10 − 45 + 5 = 10. Sumar el ajuste al consumo daría 15.
     expect(octubre.consumo).toBe(10);
     expect(octubre.inventarioFinal).toBe(45);

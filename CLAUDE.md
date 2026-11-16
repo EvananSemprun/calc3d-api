@@ -3946,18 +3946,75 @@ Un test que **lee el código fuente** (gemelo en el panel: `calc3d-web/apps/web/
 - Un hallazgo se perdona de **dos** maneras, las dos con rastro: el **BLOQUE** (método o función) donde está el hallazgo **llama** a un método de `ConsumoService` (llamar, no mencionar), o está en `EXENCIONES`: **por uso** (archivo + patrón + la llamada entera) y **con su razón escrita**. ⚠️ **Fue por ARCHIVO en la primera versión y era un agujero** (5 archivos con pase total, entre ellos `printers.module.ts` y `filament.service.ts`): un lector infractor escrito en otro método de esos archivos pasaba 25/25 en verde. Medido y cerrado: hoy un lector infractor dentro de `printers.module.ts` o de `filament.service.ts` pone el barrido en rojo con archivo:línea.
 - ⚠️ **`datos-de-caja.ts` (y el motor `shared/calc/cash.ts`) están exentos A PROPÓSITO**: Caja NO aplica la regla del inventario (decisión del spec). La plata salió el día que compraste el rollo; restarle el consumo la contaría dos veces. La exención perdona la **lectura**, no una resta `ingresos - gastos` escrita ahí adentro (hay test).
 - ⚠️ **Cada exención tiene que seguir usándose**: un test falla si una exención ya no corresponde a ningún hallazgo (una exención que nadie necesita es un agujero con permiso).
+- ⚠️ **`uso` es OBLIGATORIO y hay un test que lo exige** (2026-11-16). La cabecera prometía «nunca por archivo entero a ciegas» y **5 de las 13 exenciones no tenían `uso`** (`consumo.service.ts` ×2, los dos `import-*.mjs` y `shared/calc/cash.ts`): eran por archivo + patrón, justo lo que la cabecera prometía no hacer. Al ponérselo apareció **un segundo lector en `import-gastos.mjs`** que estaba perdonado sin que nadie lo hubiera decidido, y ahora tiene su propia exención con su razón. Mutación: sacarle el `uso` a una exención tumba 2.
+- ⚠️ **El `uso` de un patrón que NO es una lectura mira SOLO lo que queda de SU línea** (antes, 300 caracteres). Con la ventana fija, un hallazgo escrito **arriba** del que se quiso perdonar heredaba el permiso por alcanzar a leer el código del vecino. No mordía solo porque ninguna exención con `uso` era de un patrón que no fuera lectura — y la de `cash.ts` ahora lo es. Tiene su test, y volver a los 300 caracteres lo tumba.
+- ⚠️ **El barrido NO veía `ventas - gastos`, y «ventas» es EL nombre que usa el código** (medido el 15/11: `return ventas - gastos;` en un método nuevo de `printers.module.ts` pasaba **VERDE 31/31**, porque `vendid` no matchea «ventas»). Se agregó la raíz **`venta`** y cuatro formas más que tampoco veía: `ingresos - x - gastos`, `ventas + abonos - gastos`, `ingresos - (gastos + 1)` y la resta con **decimal.js** (`D(ingresos).minus(gastos)`), que es su propio patrón. Probado inyectando los dos casos medidos en `printers.module.ts`: cada uno lo pone rojo con archivo:línea.
 - ⚠️ **Se probó rompiéndolo** (si no, es un adorno): sacar la llamada a `consumoEnRango` de `recovery()`, sacar la de `detalleDeRango` de `resultado()` y un archivo nuevo con `isInvestment: false` + `ingresos - gastosOperativos` ponen el barrido en rojo nombrando archivo y línea. Su primer test comprueba además que el barrido **ve** los lectores que ya existen: una regex mal escapada daría verde sin mirar un solo archivo (cicatriz de la fase h).
-- **Qué NO ve (no es un barrido total)**: el bloque se delimita por texto (métodos con sangría 0-2); dentro de un bloque que sí llama a ConsumoService, un SEGUNDO lector infractor del mismo método pasa; no ve `$queryRaw`, `expenses: { where }` anidado en un `include` ni un servicio que le pida las filas a otro; una resta con operandos renombrados (`a - b` con `const a = ingresos`) tampoco; `consumo.service.ts` está exento entero (es el dueño). Reconoce operandos con prefijo (`totalCobrado - totalGastado`) y sinónimos (egreso, costo, salida).
+- **Qué NO ve (no es un barrido total)**: el bloque se delimita por texto (métodos con sangría 0-2); dentro de un bloque que sí llama a ConsumoService, un SEGUNDO lector infractor del mismo método pasa; no ve `$queryRaw`, `expenses: { where }` anidado en un `include` ni un servicio que le pida las filas a otro; una resta con operandos renombrados (`a - b` con `const a = ingresos`) tampoco; `consumo.service.ts` ya NO está exento entero (sus dos exenciones son por uso). Reconoce operandos con prefijo (`totalCobrado - totalGastado`) y sinónimos (egreso, costo, salida).
 
-### ⚠️ H1: un rollo pesado que se TERMINA tiene que revertir su ajuste (2026-11-16)
-`consumoPorMes` solo compara claves presentes en los DOS meses, y `valuarConteo` omitía la casilla cuando el rollo se acababa (`rollos <= 0`): el `+v` del mes en que se pesó **nunca se revertía**, y el gasto se reconocía dos veces (medido: Σ consumos 15, Σ ajustes 15, `filamentoEnEstante` −15 con cero compras y cero inventario). Nada lo cazaba: el consumo daba +15, no negativo. **Arreglo**: `valuarConteo` emite la casilla VACÍA (`valor: 0, pesado: false`) mientras la ficha tenga fila de conteo ese mes; al terminarse, la clave está en los dos meses y el ajuste da −v. **Unir fichas sigue sin generar ajuste** (`unir` borra las filas de todos los meses: la clave no queda en ninguno).
-- ⚠️ **La igualdad, bien dicha**: `compras − inventario = Σ consumos − Σ ajustes`, y **con un ciclo completo** (sin pesar → pesado → terminado) los ajustes se cancelan y vale la forma ORIGINAL `compras − inventario = Σ consumos`. Mientras un rollo que se pesó SIGUE en el estante, Σ ajustes = su valor (+v) y el estante lo descuenta: es lo correcto, no un parche. Los dos casos están fijados (`consumo.service.spec.ts`: «sin pesar → pesado → terminado…» y su hermano; `consumo-de-filamento.spec.ts` en shared). Mutación: volver al `continue` tumba 3.
-- ⚠️ **Cuidado con «arreglar la prueba al código»**: el fixture de shared («mezcla de pesados») tenía el rollo `b:running` pesado en octubre y AUSENTE en noviembre, y lo declaraba correcto a mano. Fijaba la conducta equivocada. Ahora la casilla vacía viaja y el ajuste a mano incluye el −4.
+### ⚠️ H1: EL AJUSTE POR MEDICIÓN ES UN **CRÉDITO PENDIENTE** (2026-11-16, tarea 11, shared 0.101.0)
+
+Tercera versión de la misma regla, y las dos anteriores estaban mal. **La idea, en una frase:** el ajuste es un
+**crédito pendiente** que nace cuando la regla «un rollo sin pesar vale 0» ya dio ese rollo por consumido entero, y
+se **libera a medida que el rollo se gasta de verdad**. Un rollo que **nunca pasó por sin pesar** —se abrió de un
+sellado y se pesó al toque— **no genera crédito**, porque su valor nunca se dio por perdido.
+
+- **Son TRES estados por casilla, no dos.** `RolloDelMes` lleva **`presente: boolean`** además de `pesado` (en la
+  API sale de `x.rollos > 0`): *no hay rollo* · *hay rollo y nadie lo pesó* · *hay rollo pesado*. ⚠️ **Emitir la
+  casilla vacía como «un rollo sin pesar» —el arreglo del 15/11— borró la diferencia entre los dos primeros**, y de
+  esa confusión salieron tres residuos nuevos del mismo tamaño que el que se había cerrado: abrir un rollo y
+  pesarlo costaba un gasto fantasma de casi un rollo entero **por ciclo** (medido −$6, y se acumulaba), y una ficha
+  nueva pesada en su primer cierre **inventaba ganancia** (+$10). Con dos estados, cualquier regla que arregle un
+  extremo rompe el otro.
+- **Cómo se calcula** (`consumoPorMes` arrastra un `Map<clave, credito>` mientras recorre los meses):
+  1. `credito = 0` si la casilla está **vacía** o el rollo **no está pesado**;
+  2. `credito = v` **solo** si el mes anterior tenía el rollo **presente y sin pesar** y este mes está pesado (ahí NACE);
+  3. mientras siga pesado, `credito = min(credito_anterior, v)`: **baja con el peso y nunca sube**;
+  4. `ajuste(mes) = Σ (credito_mes − credito_mes_anterior)`.
+
+  Una clave que este mes **no viene en la lista** cuenta como vacía y su crédito cae a 0: si quedara colgado,
+  `Σ ajustes` dejaría de telescopar contra el inventario final y el acumulado no cerraría nunca.
+- ⚠️ **La granularidad es la CASILLA, no el rollo físico**: si en la misma casilla se termina un rollo y se abre
+  otro, el crédito del primero se le atribuye al segundo. El acumulado igual cierra en 0 cuando el segundo se
+  termina (medido); lo que se corre es en qué mes cae el consumo. Arreglarlo pediría una tabla de rollos
+  individuales, que el spec descartó a propósito.
+- ⚠️ **Mientras un crédito sigue pendiente, el estante publicado queda por DEBAJO del honesto, por exactamente
+  ese crédito.** Es correcto y está fijado con su esperado a mano: ese valor ya se había dado por consumido.
+- ⚠️ **Lo que NO sirve y se descarta a propósito: quitar el ajuste.** Sería consistente, pero la primera medición
+  de cada rollo daría consumo negativo y encendería `mesesConConsumoNegativo` en un caso que no es un error.
+- Los contadores de la fila pasaron a llamarse **`rollosConCreditoNuevo`** y **`rollosConCreditoLiberado`**:
+  `rollosPesados`/`rollosSinPesar` ya no describían lo que cuentan, y `rollosSinPesar` además **choca de nombre**
+  con el de `ValorDelInventario`, que significa otra cosa.
+
+#### ⚠️ LA IGUALDAD QUE VIGILABA ESTO ERA UNA TAUTOLOGÍA, Y POR ESO EL DEFECTO VIVIÓ TRES RONDAS
+`compras − inventario = Σ consumos − Σ ajustes` es una identidad **algebraica** de la fórmula del consumo:
+telescopa para **cualquier** ajuste, incluido uno rotundamente mal (con el ajuste `times(2)` seguía dando `true`).
+**La suite estuvo verde con el defecto adentro desde el día uno.** Lo que la reemplazó:
+
+- **Una tabla de historias de rollo** (`consumo-de-filamento.spec.ts`): las **10 filas** de la re-revisión más cuatro
+  caminos que esas diez no cubren, cada una con **el consumo de CADA mes calculado a mano desde las entradas** y **el
+  valor honesto del estante escrito a mano**, nunca leído de la salida del motor. Las dos aserciones juntas son las
+  que cierran el agujero: los consumos fijan la conducta y `compras − Σconsumos = estante` fija que el fixture no se
+  contradiga a sí mismo (un fixture que bendiga un residuo falla la segunda).
+- **El telescopado se quedó, pero en su propio `describe` y rotulado como lo que es**: un chequeo de que la suma
+  telescopa, no una prueba de la regla. Bajo la mutación `times(2)` **sigue verde**, y eso está escrito al lado.
+- ⚠️ **El Σ solo no alcanza, medido**: con la casilla vacía emitida como «sin pesar» (el defecto del 15/11) el
+  escenario de la API da el **mismo total** y lo que cambia es la atribución por mes (oct 30 en vez de 25, nov 10 en
+  vez de 13) con ajustes inventados de +5/−3/−2. Un test que compare solo la suma lo da por bueno.
+- **Mutaciones y cuántos tumba cada una**: el ajuste `times(2)` **12**; `min` → `max` (el crédito puede subir) **15**;
+  el crédito naciendo sin exigir que el mes anterior lo tuviera **presente** **4**; la clave que no viaja dejando su
+  crédito colgado **1**; y en la API, la casilla vacía emitida como «sin pesar» **4**.
+- ⚠️ **Un 0 que NO es un test que falte**: borrar el `!r.presente` de la regla (1) tumba **0**, y está escrito en el
+  código por qué: su único productor emite `presente: false` siempre con `pesado: false`, así que `!r.pesado` ya lo
+  cubre. Es defensivo. **El guardián de los tres estados es el `antes.presente` de la regla (2)**, y ese tumba 4.
+- ⚠️ **Cuidado con «arreglar la prueba al código»**: el fixture viejo de shared tenía `c:inUse` apareciendo **ya
+  pesado** y terminándose, y su `ajusteAMano` incluía ese `−3` **como correcto** — o sea que bendecía el residuo del
+  camino 10. Con el crédito ese −3 no existe, y el camino es ahora una fila de la tabla con su número a mano.
 
 ### Ruling 66: `RESULTADO` y `Ganancia acumulada` de la hoja Resumen son el MISMO número
 Para el rango «todo» salen por dos servicios distintos (`ResultadoDeOperacionService` y `PrintersService.recovery()`) y **ningún test los comparaba** (en el spec del libro `recovery()` es un stub que vale 0). Ahora `reports.controller.spec.ts` corre **los dos servicios reales sobre los mismos datos** y compara las dos filas (1.110 = 1.110; con estante en 0, 1.040 = 1.040). Por mutación: `recovery()` sin abonos tumba 2; `resultado()` sin restar el estante tumba 3.
 
-### Los SEIS verdes falsos de esta fase (cada uno dio «0 tumbados» y se leía como un hallazgo)
+### Los OCHO verdes falsos de esta fase (cada uno dio «0 tumbados» y se leía como un hallazgo)
 **Regla que los resume: si una mutación da 0 tumbados, sospechá primero de la mutación y del fixture, y recién después concluí que falta un test.**
 1. **`sed` con continuaciones de línea** en un `.tsx`: el `//` se come el bloque y la mutación queda **comentada**. Insertar con `node`/`python` y **leer el archivo después**.
 2. **Un diálogo modal de Radix** esconde el resto de la página del árbol de accesibilidad: `queryByRole` devuelve `null` aunque el elemento siga montado. Va con `{ hidden: true }`.
@@ -3965,6 +4022,9 @@ Para el rango «todo» salen por dos servicios distintos (`ResultadoDeOperacionS
 4. **Un fixture al que le falta el caso** que la guarda cubre (un rollo cargado como inversión, por ejemplo).
 5. **Mutar `shared` sin recompilar**: jest corre el `dist` viejo (el mismo verde falso del artefacto rancio de la tarea 1, con otra cara). `pnpm --filter @calc3d/shared build` entre el parche y la corrida, y la mutación tiene que compilar.
 6. **Un fixture SIMÉTRICO**: con «1 pesado y 1 sin pesar», invertir los dos contadores no cambia nada. La mutación es correcta y el test es ciego. Un fixture tiene que ser **asimétrico**.
+
+7. **Una guarda que el CONTRATO no puede alcanzar.** Borrar el `!r.presente` de `consumoPorMes` tumba 0, y no es un test que falte: su único productor nunca emite una casilla vacía marcada como pesada. Antes de concluir «falta un test», preguntate si el estado que la guarda cubre **existe**.
+8. **Un test que compara solo la SUMA y no la atribución por mes.** Medido: con el defecto del 15/11 puesto, el Σ de consumos del escenario da **el mismo número** y lo que cambia es en qué mes cae (oct 30 en vez de 25) más ajustes inventados. Los consumos van clavados **mes a mes**.
 Además: restaurar una mutación con copia `cp`, **nunca** `git checkout --` (borra el trabajo sin commitear).
 
 ### Lo que la fase deja ANOTADO y NO se arregló
