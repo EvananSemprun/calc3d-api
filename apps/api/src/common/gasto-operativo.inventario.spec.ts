@@ -54,7 +54,10 @@
  *  - No ve una resta cuyos operandos tengan otros nombres (`cobrado - egresos`
  *    se cubre en parte; `a - b` con `const a = ingresos` no).
  *  - `consumo.service.ts` está exento entero: es el dueño de la regla.
- *  - Las exenciones por uso miran la llamada entera (lecturas) o 300 caracteres (el resto).
+ *  - Las exenciones por uso miran la llamada entera (lecturas) o SU LÍNEA (el resto).
+ *  - **Qué se recorre**: solo `apps/api/src`, `apps/api/prisma` y `packages/shared/src`, y nada
+ *    llamado `*.spec.ts` / `*.test.ts`. Un lector nuevo fuera de esas tres carpetas es
+ *    INVISIBLE para este barrido — está dicho acá para que no se lea como cobertura total.
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
