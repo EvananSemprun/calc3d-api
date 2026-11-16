@@ -84,7 +84,7 @@ const PATRONES: { nombre: string; re: RegExp }[] = [
     // re-revisión del 15/11 y la ronda siguiente **ni lo cubrió ni lo declaró**, que es
     // lo peor de las dos opciones: la cabecera prometía ver las lecturas y no veía esta.
     nombre: 'lectura de gastos',
-    re: /(?:\bexpense|\[\s*['\"]expense['\"]\s*\])\s*\.\s*(findMany|aggregate|groupBy)\s*\(/g,
+    re: /(?:\bexpense|\[\s*['"]expense['"]\s*\])\s*\.\s*(findMany|aggregate|groupBy)\s*\(/g,
   },
   {
     nombre: 'isInvestment: false en un where',
