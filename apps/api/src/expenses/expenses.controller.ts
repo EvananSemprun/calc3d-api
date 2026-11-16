@@ -15,11 +15,15 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { ExpensesService } from './expenses.service';
+import { ResultadoDeOperacionService } from './resultado-de-operacion.service';
 
 @Controller('expenses')
 @UseGuards(JwtAuthGuard)
 export class ExpensesController {
-  constructor(private readonly service: ExpensesService) {}
+  constructor(
+    private readonly service: ExpensesService,
+    private readonly resultadoDeOperacion: ResultadoDeOperacionService,
+  ) {}
 
   @Get()
   /**
@@ -32,6 +36,19 @@ export class ExpensesController {
     @Query(new ZodValidationPipe(RangoQuerySchema)) q: RangoQueryDto,
   ) {
     return this.service.list(user.organizationId, q.from ?? undefined, q.to ?? undefined);
+  }
+
+  /**
+   * El «Resultado de la operación» del Dashboard, calculado por el SERVIDOR.
+   * ⚠️ Ruta literal, declarada antes de cualquier paramétrica. Mismo filtro de
+   * fechas que la lista (`RangoQuerySchema`: un día inventado se rechaza).
+   */
+  @Get('resultado')
+  resultado(
+    @CurrentUser() user: AuthUser,
+    @Query(new ZodValidationPipe(RangoQuerySchema)) q: RangoQueryDto,
+  ) {
+    return this.resultadoDeOperacion.resultado(user.organizationId, q.from ?? undefined, q.to ?? undefined);
   }
 
   @Post()

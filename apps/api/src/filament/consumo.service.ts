@@ -35,6 +35,16 @@ export interface ConsumoEnRango {
   mesesConConsumoNegativo: MesConConsumoNegativo[];
 }
 
+/** Lo mismo que `ConsumoEnRango` más lo que hace falta para DECIR qué se contó y qué no. */
+export interface DetalleDeConsumoEnRango extends ConsumoEnRango {
+  /** Los meses cerrados que caen ENTEROS dentro del rango: los únicos cuyo consumo se conoce. */
+  mesesCompletos: string[];
+  /** Los meses del rango (AAAA-MM) cuyo filamento NO entró en el número. Vacío = el rango está entero cubierto. */
+  mesesSinContar: string[];
+  /** Suma de los ajustes de los meses contados: valor de rollos que recién se pesaron, no plata nueva. */
+  ajustePorMedicion: number;
+}
+
 interface CompraDeFilamento {
   materialId: string;
   amount: number;
@@ -151,6 +161,26 @@ export class ConsumoService {
     hasta: Date | null,
     opciones: OpcionesDeConsumo = {},
   ): Promise<ConsumoEnRango> {
+    const { consumo, filamentoEnEstante, mesesConConsumoNegativo } = await this.detalleDeRango(
+      organizationId,
+      desde,
+      hasta,
+      opciones,
+    );
+    return { consumo, filamentoEnEstante, mesesConConsumoNegativo };
+  }
+
+  /**
+   * `consumoEnRango` con el detalle de qué se contó y qué no. Es LA misma cuenta
+   * (una sola): `consumoEnRango` la llama y recorta el resultado, así que el
+   * Dashboard y la reposición de equipos no pueden divergir.
+   */
+  async detalleDeRango(
+    organizationId: string,
+    desde: Date | null,
+    hasta: Date | null,
+    opciones: OpcionesDeConsumo = {},
+  ): Promise<DetalleDeConsumoEnRango> {
     const [meses, compras] = await Promise.all([
       this.mesesDeInventario(organizationId, opciones),
       this.comprasDeFilamento(organizationId),
@@ -167,9 +197,13 @@ export class ConsumoService {
     const comprado = compras
       .filter((c) => (desde === null || c.date >= desde) && (hasta === null || c.date <= hasta))
       .reduce((s, c) => s.plus(c.amount), D(0));
+    const completos = adentro.map((c) => c.mes);
     return {
       consumo: toMoney(consumo),
       filamentoEnEstante: toMoney(comprado.minus(consumo)),
+      mesesCompletos: completos,
+      mesesSinContar: mesesSinContar(meses.map((m) => m.mes), completos, desde, hasta),
+      ajustePorMedicion: toMoney(adentro.reduce((s, c) => s.plus(c.ajuste), D(0))),
       // ⚠️ ALARMA, no tope. Un consumo negativo no existe: es un conteo mal
       // tipeado (un dígito de más en los sellados) que de otro modo FABRICARÍA
       // ganancia sin avisar. Recortarlo a 0 daría el dato malo por bueno y lo
@@ -244,6 +278,36 @@ function sumaDeCompras(compras: CompraDeFilamento[], desde: Date | null, hasta: 
       .filter((c) => (desde === null || c.date >= desde) && (hasta === null || c.date < hasta))
       .reduce((s, c) => s.plus(c.amount), D(0)),
   );
+}
+
+/**
+ * Los meses del rango cuyo filamento NO se cuenta.
+ *
+ * Un mes calendario del rango está cubierto si el cierre que lo CONSUME
+ * —el primer mes de la cadena que no sea anterior— cae entero dentro del rango:
+ * un mes sin conteo (septiembre sin cerrar) lo absorbe el cierre siguiente.
+ * Sin ese cierre adentro, o sin cierre posterior (el tramo abierto), no hay
+ * consumo que deducir y las compras de ese mes quedan en el estante.
+ * Los extremos `null` se recortan a la cadena (todo lo anterior al primer
+ * cierre entra en él; lo posterior al tramo abierto no existe todavía).
+ */
+function mesesSinContar(cadena: string[], completos: string[], desde: Date | null, hasta: Date | null): string[] {
+  if (cadena.length === 0) return [];
+  const clave = (d: Date) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+  const siguiente = (m: string) => clave(new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 1)));
+  const inicio = desde ? clave(desde) : cadena[0];
+  const fin = hasta ? clave(hasta) : cadena[cadena.length - 1];
+  const sin: string[] = [];
+  for (let m = inicio; m <= fin; m = siguiente(m)) {
+    // `completos` nunca incluye el tramo abierto, así que un dueño abierto o inexistente cae acá.
+    // ⚠️ El tramo ABIERTO entra a propósito: con «Todo» y con «Este mes» la nota
+    // queda siempre visible, y es deliberado — es la explicación de la regla
+    // («lo que compraste este mes está en el estante, no restado»), no una
+    // alarma. La alarma (consumo negativo) es otra, va en rojo y es rara.
+    const dueno = cadena.find((c) => c >= m);
+    if (!dueno || !completos.includes(dueno)) sin.push(m);
+  }
+  return sin;
 }
 
 const mayor = (a: string, b: string) => (a > b ? a : b);
