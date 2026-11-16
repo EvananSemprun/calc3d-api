@@ -295,8 +295,20 @@ function mesesSinContar(cadena: string[], completos: string[], desde: Date | nul
   if (cadena.length === 0) return [];
   const clave = (d: Date) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
   const siguiente = (m: string) => clave(new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 1)));
-  const inicio = desde ? clave(desde) : cadena[0];
-  const fin = hasta ? clave(hasta) : cadena[cadena.length - 1];
+  // ⚠️ LOS DOS EXTREMOS SE RECORTAN A LA CADENA, Y NO ES UNA OPTIMIZACIÓN:
+  // SIN ESTO, `?to=9999-12-31` CUELGA LA API. El recorrido compara TEXTO, y
+  // `siguiente('9999-12')` devuelve `'10000-01'`, que empieza con '1': contra
+  // `'9999-12'` sigue siendo «menor», así que la condición nunca se vuelve
+  // falsa y el bucle es INFINITO (el proceso es de un solo hilo: se cuelga la
+  // app entera, no la consulta). La fecha pasa el schema porque el 31 de
+  // diciembre de 9999 existe en el calendario.
+  // Es la TERCERA vez que comparar meses como texto muerde en este repo —ver
+  // `CashBalanceQuerySchema` y `printers/readings`— y recortar es además lo
+  // correcto: fuera de la cadena no hay conteos ni compras que atribuir.
+  const primero = cadena[0];
+  const ultimo = cadena[cadena.length - 1];
+  const inicio = mayor(desde ? clave(desde) : primero, primero);
+  const fin = menor(hasta ? clave(hasta) : ultimo, ultimo);
   const sin: string[] = [];
   for (let m = inicio; m <= fin; m = siguiente(m)) {
     // `completos` nunca incluye el tramo abierto, así que un dueño abierto o inexistente cae acá.
@@ -311,6 +323,7 @@ function mesesSinContar(cadena: string[], completos: string[], desde: Date | nul
 }
 
 const mayor = (a: string, b: string) => (a > b ? a : b);
+const menor = (a: string, b: string) => (a < b ? a : b);
 
 /** ¿El mes cae ENTERO dentro de [desde, hasta]? El último día se compara contra `hasta` (inclusivo). */
 function estaEntero(mes: string, desde: Date | null, hasta: Date | null): boolean {

@@ -83,6 +83,25 @@ describe('GET /expenses/resultado', () => {
     expect(r.mesesSinContar).toEqual(['2026-09']);
   });
 
+  // ⚠️ REGRESIÓN DE UN CUELGUE, no de una cuenta. El recorrido de los meses
+  // compara TEXTO, y sin recortar los extremos a la cadena `siguiente('9999-12')`
+  // da `'10000-01'`, que empieza con '1' y sigue siendo «menor» que `'9999-12'`:
+  // el bucle no termina NUNCA y, con un solo hilo, se cuelga la API entera.
+  // El 31/12/9999 pasa el schema de fechas porque existe en el calendario.
+  // El `timeout` es parte del test: sin recorte esto no falla, se cuelga.
+  it(
+    'una fecha absurda (9999) no cuelga la API: los extremos se recortan a la cadena',
+    async () => {
+      const r = await armar().resultado.resultado(ORG, '2026-09-01', '9999-12-31');
+
+      // Y además contesta lo mismo que «desde septiembre hasta hoy»: lo que está
+      // fuera de la cadena no tiene conteos ni compras que atribuir.
+      expect(r.mesesSinContar).toEqual(['2026-11']);
+      expect(r.mesesCompletos).toEqual(['2026-09', '2026-10']);
+    },
+    5000,
+  );
+
   it('el mes entero pero SIN cerrar tampoco cuenta: sus compras quedan en el estante y lo dice', async () => {
     const r = await armar().resultado.resultado(ORG, '2026-11-01', '2026-11-30');
 
