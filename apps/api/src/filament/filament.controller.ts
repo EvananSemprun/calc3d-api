@@ -61,6 +61,16 @@ export class FilamentController {
   }
 
   /**
+   * La tabla mes a mes (compras, inventario, consumo, ajuste). Es una LECTURA de
+   * `ConsumoService`, la misma cuenta del resultado; el panel solo la dibuja.
+   * Ruta literal, sin parámetros: no hay fechas que validar.
+   */
+  @Get('consumo')
+  async consumoPorMes(@CurrentUser() user: AuthUser) {
+    return { meses: await this.consumo.tablaPorMes(user.organizationId) };
+  }
+
+  /**
    * El ÚLTIMO mes cerrado, para el aviso del Dashboard que recuerda contar.
    *
    * ⚠️ **El panel no puede deducirlo del estado de un mes suelto.**
@@ -73,16 +83,6 @@ export class FilamentController {
    * DATO que apaga el aviso. Con un error, el panel tendría que tratar un fallo
    * de red como "no hay", que es cómo se termina avisando de más o de menos.
    */
-  /**
-   * La tabla mes a mes (compras, inventario, consumo, ajuste). Es una LECTURA de
-   * `ConsumoService`, la misma cuenta del resultado; el panel solo la dibuja.
-   * Ruta literal, sin parámetros: no hay fechas que validar.
-   */
-  @Get('consumo')
-  async consumoPorMes(@CurrentUser() user: AuthUser) {
-    return { meses: await this.consumo.tablaPorMes(user.organizationId) };
-  }
-
   @Get('stock/last-closed')
   async lastClosed(@CurrentUser() user: AuthUser): Promise<{ month: string | null }> {
     return { month: await this.service.lastClosedMonth(user.organizationId) };

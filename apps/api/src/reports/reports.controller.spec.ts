@@ -258,7 +258,7 @@ describe('Excel — la hoja Resumen no rehace el resultado', () => {
     isInvestment, campaignId: null, material: null, printer: null, component: null, campaign: null, counterparty: null,
   });
 
-  const montar = (filamentoEnEstante: number) => {
+  const montar = (filamentoEnEstante: number, servicioDelResultado?: unknown) => {
     const tabla = (rows: unknown[]) => ({ findMany: jest.fn().mockResolvedValue(rows), findFirst: jest.fn().mockResolvedValue(null) });
     const prisma = {
       organization: { findFirst: jest.fn().mockResolvedValue({ name: 'Banano Lab' }) },
@@ -301,7 +301,7 @@ describe('Excel — la hoja Resumen no rehace el resultado', () => {
           obligations: [], movements: [], reconciliations: [],
         }),
       } as never,
-      resultado,
+      (servicioDelResultado ?? resultado) as never,
     );
     return { service, resultado };
   };
@@ -348,6 +348,31 @@ describe('Excel — la hoja Resumen no rehace el resultado', () => {
     // Total de los tres pedidos: 800 + 500 + 400. No es lo cobrado.
     expect(hoja['Pedidos facturados (aparte: no es lo cobrado)']).toBe(1700);
     expect(hoja['RESULTADO']).toBe(1040); // 1.000 + 300 − 260
+  });
+
+  /**
+   * ⚠️ LA PRUEBA DE DE DÓNDE SALE EL NÚMERO. Los tests de arriba protegen la
+   * DEFINICIÓN (cobrado, no facturado), pero un libro que rehiciera la cuenta
+   * por su lado con la definición correcta los pasaría igual — y esa segunda
+   * cuenta es la que el día de mañana se separa. Acá el servicio devuelve
+   * números IMPOSIBLES (ningún dato de la base los produce): si la hoja los
+   * imprime tal cual, los pidió; si da otra cosa, hizo su propia aritmética.
+   */
+  it('la hoja IMPRIME lo que le da el servicio (números imposibles), no su propia aritmética', async () => {
+    const { service } = montar(0, {
+      resultado: async () => ({ ingresos: 8888, gastosOperativos: 7777, utilidad: 4321, filamentoEnEstante: 1234 }),
+    });
+    const hoja: Record<string, unknown> = {};
+    (await service.workbook('org-A')).getWorksheet('Resumen')!.eachRow((r: { values: unknown }) => {
+      const v = (r.values as unknown[]).slice(1);
+      hoja[String(v[0])] = v[1];
+    });
+
+    expect(hoja['INGRESOS (lo cobrado)']).toBe(8888);
+    expect(hoja['RESULTADO']).toBe(4321);
+    expect(hoja['Filamento comprado que sigue en el estante']).toBe(1234);
+    // Gastos como se pagaron = gastosOperativos + lo que sigue en el estante.
+    expect(hoja['Gastos operativos (el filamento, cuando se compra)']).toBe(-9011);
   });
 
   it('CONTRAFÁCTICO: con la definición vieja (facturado) el libro habría dicho 2.510', async () => {
