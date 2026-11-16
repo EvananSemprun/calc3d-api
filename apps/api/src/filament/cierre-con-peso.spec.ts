@@ -61,8 +61,8 @@ function fake(opciones: { materiales?: Fila[]; compras?: Fila[]; tipos?: Fila[] 
       ),
     },
     expense: {
-      findMany: jest.fn(async ({ where }: { where: { organizationId: string; date: { lt: Date } } }) =>
-        compras.filter((c) => c.organizationId === where.organizationId && (c.date as Date) < where.date.lt),
+      findMany: jest.fn(async ({ where }: { where: { organizationId: string; date?: { lt?: Date } } }) =>
+        compras.filter((c) => c.organizationId === where.organizationId && (where.date?.lt === undefined || (c.date as Date) < where.date.lt)),
       ),
     },
     stockCount: {
@@ -515,5 +515,71 @@ describe('Re-cerrar un mes no borra un peso en silencio', () => {
     );
 
     expect(conteoDe(conteos, 'm1')).toMatchObject({ inUsePesoBalanza: 800, inUseCarretePeso: 250, inUseGramos: 550 });
+  });
+});
+
+describe('Reabrir muestra lo ya pesado (pesosGuardados) y re-cerrar no mueve un gramo', () => {
+  const conCuenta = (id: string, name: string) => ({
+    id,
+    organizationId: ORG,
+    name,
+    type: 'PLA',
+    brand: 'X',
+    color: 'Y',
+    status: 'ACTIVE',
+    rollGrams: 1000,
+    rollPrice: '20',
+    _count: { expenses: 0, stockCounts: 0, purchaseLines: 0 },
+  });
+  const materiales = () => [conCuenta('m1', 'PLA Negro'), conCuenta('m2', 'PLA Blanco')];
+  const base = () => fake({ materiales: materiales(), compras: [compra('e1', 'm1', 2, 40, '2026-08-10')] });
+  const fila = async (servicio: FilamentService, id: string) =>
+    (await servicio.stock(ORG, '2026-08')).find((f) => f.materialId === id)!;
+
+  it('de punta a punta: cerrar con peso → reabrir → la casilla trae su peso → re-cerrar sin tocar nada → el mes no se movió', async () => {
+    const { servicio, conteos, tipos } = base();
+    await servicio.closeMonth(
+      ORG,
+      cierre([{ materialId: 'm1', inUse: 1, inUsePeso: { pesoBalanza: 700, carreteTipoId: 't1' } }]),
+      AL_CIERRE,
+    );
+    await servicio.reopenMonth(ORG, { month: '2026-08' }, AL_CIERRE);
+
+    // La pantalla carga el mes reabierto: la casilla pesada trae su peso, la otra y la ficha sin conteo, null.
+    const m1 = await fila(servicio, 'm1');
+    expect(m1.pesosGuardados).toEqual({ inUse: { pesoBalanza: 700, carreteTipoId: 't1' }, running: null });
+    expect((await fila(servicio, 'm2')).pesosGuardados).toEqual({ inUse: null, running: null });
+
+    tipos[0].gramos = 999; // el catálogo cambió mientras el mes estaba abierto
+    // El panel re-envía lo sembrado, sin que nadie toque nada.
+    await servicio.closeMonth(
+      ORG,
+      cierre([{ materialId: 'm1', inUse: 1, ...(m1.pesosGuardados.inUse ? { inUsePeso: m1.pesosGuardados.inUse } : {}) }]),
+      AL_CIERRE,
+    );
+
+    expect(conteoDe(conteos, 'm1')).toMatchObject({ inUseCarretePeso: 200, inUseGramos: 500 });
+    // 500 g × $20 / 1000 g = $10,00, clavado: no se movió un gramo.
+    expect((await servicio.reopenMonth(ORG, { month: '2026-08' }, AL_CIERRE)).avisoDeImpacto.valorDelMes).toBe(10);
+  });
+
+  it('una casilla con tipo de carrete pero SIN balanza no se pesó: viene null, no un peso en cero', async () => {
+    const { servicio } = base();
+    await servicio.closeMonth(
+      ORG,
+      cierre([{ materialId: 'm1', inUse: 1, inUsePeso: { pesoBalanza: null, carreteTipoId: 't1' } }]),
+      AL_CIERRE,
+    );
+    expect((await fila(servicio, 'm1')).pesosGuardados.inUse).toBeNull();
+  });
+
+  it('una balanza SIN tipo de carrete se devuelve tal cual (balanza y carrete null): es un dato, no una ausencia', async () => {
+    const { servicio } = base();
+    await servicio.closeMonth(
+      ORG,
+      cierre([{ materialId: 'm1', inUse: 1, inUsePeso: { pesoBalanza: 650, carreteTipoId: null } }]),
+      AL_CIERRE,
+    );
+    expect((await fila(servicio, 'm1')).pesosGuardados.inUse).toEqual({ pesoBalanza: 650, carreteTipoId: null });
   });
 });

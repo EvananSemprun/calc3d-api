@@ -70,6 +70,16 @@ function guardadoDe(previo: CountRow | undefined, casilla: 'inUse' | 'running'):
   };
 }
 
+/**
+ * El peso de una casilla como lo edita el panel (`pesoBalanza` + tipo). `null` =
+ * no se pesó: sin balanza no hay nada que mostrar (el tipo suelto no es un peso).
+ */
+function pesoGuardadoDe(fila: CountRow | undefined, casilla: 'inUse' | 'running'): PesoMedido | null {
+  if (!fila) return null;
+  const g = guardadoDe(fila, casilla);
+  return g.pesoBalanza === null ? null : { pesoBalanza: g.pesoBalanza, carreteTipoId: g.carreteTipoId };
+}
+
 /** Sin rollos en la casilla no hay nada que conservar: un peso viejo reaparecería en un re-cierre 0 → 1. */
 function conservado(rollos: number, guardado: PesoGuardado): PesoGuardado {
   return rollos <= 0 ? SIN_PESAR : guardado;
@@ -355,6 +365,11 @@ export class FilamentService {
           previoCerrado && (!ant || stockTotal(ant) === 0) && !recibidos[m.id] && stockTotal(partes) === 0,
         previous: ant ? { sealed: ant.sealed, inUse: ant.inUse, running: ant.running } : null,
         // El carrete que se eligió el mes pasado, de la MISMA fila `ant`: se ofrece, no se impone.
+        // Lo ya guardado de ESTE mes (de la misma fila `c`): el panel lo siembra al reabrir.
+        pesosGuardados: {
+          inUse: pesoGuardadoDe(c, 'inUse'),
+          running: pesoGuardadoDe(c, 'running'),
+        },
         carretesPrevios: ant
           ? { inUse: ant.inUseCarreteTipoId ?? null, running: ant.runningCarreteTipoId ?? null }
           : null,
