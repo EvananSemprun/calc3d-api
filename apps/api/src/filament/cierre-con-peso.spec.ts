@@ -234,6 +234,21 @@ describe('El cierre pesa, congela y avisa', () => {
     expect(estado.rollosSinPesar).toBe(0);
   });
 
+  // Los otros dos lados de la misma frontera (gramos = 0 es un dato medido): reabrir lo cuenta como
+  // peso desbloqueado, y re-cerrar con lo mismo no lo convierte en «sin pesar».
+  it('gramos = 0 sobrevive a reabrir y re-cerrar: cuenta como pesado, no como sin pesar', async () => {
+    const { servicio, conteos } = fake();
+    const igual = cierre([{ materialId: 'm1', inUse: 1, inUsePeso: { pesoBalanza: 200, carreteTipoId: 't1' } }]);
+    await servicio.closeMonth(ORG, igual, AL_CIERRE);
+
+    const reabierto = await servicio.reopenMonth(ORG, { month: '2026-08' }, AL_CIERRE);
+    expect(reabierto.avisoDeImpacto.rollosPesadosDesbloqueados).toBe(1);
+
+    const estado = await servicio.closeMonth(ORG, igual, AL_CIERRE);
+    expect(conteoDe(conteos, 'm1').inUseGramos).toBe(0);
+    expect(estado.rollosSinPesar).toBe(0);
+  });
+
   it('un mes ABIERTO no da números: rollosSinPesar es 0 aunque haya conteos guardados sin pesar', async () => {
     const { servicio } = fake();
     const cerrado = await servicio.closeMonth(ORG, cierre([{ materialId: 'm1', inUse: 2 }]), AL_CIERRE);
