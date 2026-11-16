@@ -21,9 +21,13 @@
  *  4. restas del estilo `ingresos - gastos`.
  *
  * Un hallazgo se PERDONA solo de dos maneras, y las dos dejan rastro:
- *  - el archivo PASA POR `ConsumoService`: llama a alguno de sus métodos
- *    (`consumoEnRango`, `detalleDeRango`, …). Llamar es distinto de mencionar:
- *    un import o un comentario no cuentan.
+ *  - el BLOQUE (método o función) donde está el hallazgo PASA POR
+ *    `ConsumoService`: llama a alguno de sus métodos (`consumoEnRango`,
+ *    `detalleDeRango`, …). Llamar es distinto de mencionar: un import o un
+ *    comentario no cuentan. ⚠️ Es por BLOQUE y no por archivo: con el pase por
+ *    archivo, un lector infractor escrito en OTRO método de `printers.module.ts`
+ *    (que llama a ConsumoService en `recovery()`) pasaba en verde, justo donde
+ *    más probable es que nazca.
  *  - está en `EXENCIONES`, que es POR USO (archivo + patrón + trozo de código)
  *    y lleva su razón escrita. Nunca por archivo entero a ciegas.
  *
@@ -37,10 +41,17 @@
  *
  * ⚠️ Este archivo es un `.spec.ts` y por eso no se recorre.
  *
- * Límites conocidos: el «pasa por ConsumoService» es por ARCHIVO, no por
- * sentencia; y no ve una lectura de gastos hecha por otro camino (`$queryRaw`,
- * o `expenses: { where }` anidado en un `include`). Es el precio de un
- * inventario por texto.
+ * LÍMITES CONOCIDOS (lo que este barrido NO ve; no es un barrido total):
+ *  - El bloque se delimita por TEXTO (líneas que abren un método/función con
+ *    hasta 2 espacios de sangría): un método escrito con otro estilo se funde con
+ *    el anterior. Dentro de un bloque que sí llama a ConsumoService, un segundo
+ *    lector infractor del MISMO método pasa (no se mira sentencia por sentencia).
+ *  - No ve una lectura de gastos por otro camino: `$queryRaw`, `expenses: { where }`
+ *    anidado en un `include`, ni un servicio que le pida las filas a otro.
+ *  - No ve una resta cuyos operandos tengan otros nombres (`cobrado - egresos`
+ *    se cubre en parte; `a - b` con `const a = ingresos` no).
+ *  - `consumo.service.ts` está exento entero: es el dueño de la regla.
+ *  - Las exenciones por uso miran la llamada entera (lecturas) o 300 caracteres (el resto).
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -62,7 +73,11 @@ const PATRONES: { nombre: string; re: RegExp }[] = [
     re: /\bwhere\s*:\s*\{(?:[^{}]|\{[^{}]*\})*?\bisInvestment\s*:\s*false\b/g,
   },
   { nombre: 'filtro de operativos a mano', re: /!\s*\w+\??\.isInvestment\b|\bisInvestment\s*(===|==)\s*false\b/g },
-  { nombre: 'resta ingresos - gastos', re: /\b(ingresos?|income|revenue|cobrado)\w*\s*-\s*[\w.]*(gasto|expense)/gi },
+  {
+    nombre: 'resta ingresos - gastos',
+    // Sin `\b` al principio: así también entra `totalCobrado` o `p.totalGastado`. Sinónimos: egreso, costo, salida.
+    re: /(ingreso|income|revenue|cobrad|vendid|factur)\w*\s*-\s*[\w.]*(gast|expense|egreso|costo|salida)/gi,
+  },
 ];
 
 export interface Exencion {
@@ -89,6 +104,7 @@ export const EXENCIONES: Exencion[] = [
   {
     archivo: 'apps/api/src/cash/datos-de-caja.ts',
     patron: 'lectura de gastos',
+    uso: /findMany\(\{\s*where\s*\}\)/,
     razon:
       'Caja NO aplica la regla del inventario (decisión del spec, «Quién aplica la regla y quién no»): ' +
       'la plata salió el día que compraste el rollo y restarle el consumo la contaría dos veces.',
@@ -96,9 +112,10 @@ export const EXENCIONES: Exencion[] = [
   {
     archivo: 'apps/api/src/filament/filament.service.ts',
     patron: 'lectura de gastos',
+    uso: /materialId\s*:\s*\{\s*not\s*:\s*null/,
     razon:
-      'Compras de filamento: «cuánto costaron los rollos» (promedio ponderado, tarjeta, reposición por color). ' +
-      'No filtra isInvestment a propósito (ver el comentario de comprasHasta): no arma «ingresos − gastos».',
+      'Compras de filamento (materialId no nulo): «cuánto costaron los rollos» (promedio ponderado, tarjeta, reposición ' +
+      'por color). No filtra isInvestment a propósito (ver el comentario de comprasHasta): no arma «ingresos − gastos».',
   },
   {
     archivo: 'apps/api/src/printers/printers.module.ts',
@@ -111,16 +128,19 @@ export const EXENCIONES: Exencion[] = [
   {
     archivo: 'apps/api/src/expenses/expenses.service.ts',
     patron: 'lectura de gastos',
+    uso: /linkInclude/,
     razon: 'El listado CRUD de Gastos: devuelve las filas tal cual se pagaron, no suma nada.',
   },
   {
     archivo: 'apps/api/src/backup/backup.module.ts',
     patron: 'lectura de gastos',
+    uso: /where\s*:\s*\{\s*organizationId\s*\}/,
     razon: 'El respaldo y el CSV exportan las filas crudas; no hacen ninguna cuenta.',
   },
   {
     archivo: 'apps/api/src/reports/reports.module.ts',
     patron: 'lectura de gastos',
+    uso: /material\s*:\s*true/,
     razon:
       'Vuelca las filas a la hoja «Gastos» del Excel. El RESULTADO de la hoja Resumen sale de ' +
       'ResultadoDeOperacionService.',
@@ -145,9 +165,10 @@ export const EXENCIONES: Exencion[] = [
   {
     archivo: 'apps/api/src/campaigns/campaigns.module.ts',
     patron: 'lectura de gastos',
+    uso: /campaignId\s*:\s*\{\s*not\s*:\s*null\s*\}|id\s*:\s*\{\s*in\s*:\s*ids\s*\}/,
     razon:
-      'Filtra por campaignId (lo gastado en pauta); una compra de filamento nunca lo lleva. ' +
-      'Ver el spec, «El lector de campañas NO está en esta tabla».',
+      'Filtra por campaignId o por los ids de los gastos gestionados de una campaña (lo gastado en pauta); una compra ' +
+      'de filamento nunca lo lleva. Ver el spec, «El lector de campañas NO está en esta tabla».',
   },
 ];
 
@@ -158,6 +179,23 @@ export interface Hallazgo {
   texto: string;
   /** Código desde el hallazgo hacia adelante: sirve para decidir una exención por uso. */
   contexto: string;
+}
+
+/**
+ * El código que una exención por uso puede mirar: para una LECTURA (`expense.findMany(`) es la llamada entera,
+ * hasta su paréntesis de cierre; para el resto, 300 caracteres. Con un recorte fijo, un lector infractor
+ * pegado a uno exento heredaba su permiso por mirar el código del vecino.
+ */
+function contextoDe(limpio: string, inicio: number, coincidencia: string): string {
+  if (!coincidencia.endsWith('(')) return limpio.slice(inicio, inicio + 300);
+  let nivel = 1;
+  let i = inicio + coincidencia.length;
+  while (i < limpio.length && nivel > 0) {
+    if (limpio[i] === '(') nivel++;
+    else if (limpio[i] === ')') nivel--;
+    i++;
+  }
+  return limpio.slice(inicio, i);
 }
 
 export function hallazgosEn(archivo: string, codigo: string): Hallazgo[] {
@@ -173,17 +211,32 @@ export function hallazgosEn(archivo: string, codigo: string): Hallazgo[] {
         linea,
         patron: p.nombre,
         texto: lineas[linea - 1].trim(),
-        contexto: limpio.slice(inicio, inicio + 300),
+        contexto: contextoDe(limpio, inicio, m[0]),
       });
     }
   }
   return res;
 }
 
-/** ¿El archivo llama a ConsumoService (no solo lo menciona)? */
-export function pasaPorConsumo(codigo: string): boolean {
-  const limpio = sinComentarios(codigo);
-  return new RegExp(`\\.\\s*(${METODOS_DE_CONSUMO.join('|')})\\s*\\(`).test(limpio);
+const LLAMA_A_CONSUMO = new RegExp('\\.\\s*(' + METODOS_DE_CONSUMO.join('|') + ')\\s*\\(');
+
+/** ¿Esta línea ABRE un método o una función (sangría 0-2)? Los `if (` y compañía no cuentan. */
+const ABRE_BLOQUE =
+  /^ {0,2}(?:export\s+)?(?:(?:async|private|public|protected|static|readonly)\s+)*(?:function\s+)?(?!(?:if|for|while|switch|return|catch|else|await|throw|new|const|let|var)\b)[A-Za-z_$][\w$]*\s*(?:<[^>]*>)?\(|^(?:export\s+)?const\s+[A-Za-z_$][\w$]*\s*=\s*(?:async\s*)?\(/;
+
+/** El texto del método/función que contiene la línea `linea` (1-based): desde su apertura hasta la apertura siguiente. */
+export function bloqueDe(codigo: string, linea: number): string {
+  const lineas = sinComentarios(codigo).split('\n');
+  let ini = linea - 1;
+  while (ini > 0 && !ABRE_BLOQUE.test(lineas[ini])) ini--;
+  let fin = linea;
+  while (fin < lineas.length && !ABRE_BLOQUE.test(lineas[fin])) fin++;
+  return lineas.slice(ini, fin).join('\n');
+}
+
+/** ¿El bloque que contiene esta línea LLAMA a ConsumoService (no solo lo menciona)? */
+export function bloquePasaPorConsumo(codigo: string, linea: number): boolean {
+  return LLAMA_A_CONSUMO.test(bloqueDe(codigo, linea));
 }
 
 export function exencionDe(h: Hallazgo, exenciones: Exencion[] = EXENCIONES): Exencion | undefined {
@@ -199,8 +252,9 @@ export function infraccionesEn(
   codigo: string,
   exenciones: Exencion[] = EXENCIONES,
 ): Hallazgo[] {
-  const paso = pasaPorConsumo(codigo);
-  return hallazgosEn(archivo, codigo).filter((h) => !paso && !exencionDe(h, exenciones));
+  return hallazgosEn(archivo, codigo).filter(
+    (h) => !bloquePasaPorConsumo(codigo, h.linea) && !exencionDe(h, exenciones),
+  );
 }
 
 function recorrer(dir: string, salida: string[] = []): string[] {
@@ -252,6 +306,55 @@ describe('el detector del inventario (sin esto, un inventario que no ve nada pas
       lee + "import { ConsumoService } from '../filament/consumo.service';\n// this.consumo.consumoEnRango(org)";
     expect(infraccionesEn('a.ts', conLlamada)).toEqual([]);
     expect(infraccionesEn('a.ts', soloMenciona).length).toBeGreaterThan(0);
+  });
+
+  it('el pase es por BLOQUE: llamar a ConsumoService en un método NO perdona a un lector infractor de OTRO método del mismo archivo', () => {
+    const archivo = [
+      'export class Servicio {',
+      '  async recovery(org: string) {',
+      '    const c = await this.consumo.consumoEnRango(org, null, null);',
+      '    const g = await this.prisma.expense.findMany({ where: { organizationId: org, isInvestment: false } });',
+      '    return c;',
+      '  }',
+      '',
+      '  async otroLector(org: string, ingresos: number) {',
+      '    const g = await this.prisma.expense.findMany({ where: { organizationId: org, isInvestment: false } });',
+      '    return ingresos - g.length;',
+      '  }',
+      '}',
+    ].join('\n');
+
+    const infracciones = infraccionesEn('apps/api/src/x/servicio.ts', archivo);
+    // Todo lo de `recovery` pasa; nada de `otroLector` (lectura, isInvestment: false) se salva.
+    expect(infracciones.length).toBeGreaterThan(0);
+    expect(infracciones.every((h) => h.linea >= 9)).toBe(true);
+    expect(infracciones.map((h) => h.patron)).toEqual(
+      expect.arrayContaining(['lectura de gastos', 'isInvestment: false en un where']),
+    );
+  });
+
+  it('un `if (` no abre un bloque: la llamada a ConsumoService dentro de un if sigue siendo del mismo método', () => {
+    const archivo = [
+      'class S {',
+      '  async m(org: string) {',
+      '    if (org) {',
+      '      await this.consumo.consumoEnRango(org, null, null);',
+      '    }',
+      '    return this.prisma.expense.findMany({ where: { organizationId: org, isInvestment: false } });',
+      '  }',
+      '}',
+    ].join('\n');
+
+    expect(infraccionesEn('apps/api/src/x/s.ts', archivo)).toEqual([]);
+  });
+
+  it.each([
+    ['const neto = totalCobrado - totalGastado;'],
+    ['const neto = p.totalCobrado - p.totalGastado;'],
+    ['const x = ingresosDelMes - egresosDelMes;'],
+    ['const x = vendido - costoOperativo;'],
+  ])('un renombre no evade el barrido: %j', (codigo) => {
+    expect(hallazgosEn('x.ts', codigo).length).toBeGreaterThan(0);
   });
 
   it('la exención es POR USO: perdona la lectura del mantenimiento y NO la de otro gasto del mismo archivo', () => {

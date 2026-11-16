@@ -57,14 +57,21 @@ describe('ConsumoService.mesesDeInventario', () => {
     const octubre = meses.find((m) => m.mes === '2026-10')!;
 
     expect(octubre.sellados).toBe(40);
-    expect(octubre.abiertos).toEqual([{ clave: 'm1:inUse', valor: 5, pesado: true }]);
+    // La casilla `running` (vacía) también se emite: ver «un rollo que se pesó y después se TERMINÓ».
+    expect(octubre.abiertos).toEqual([
+      { clave: 'm1:inUse', valor: 5, pesado: true },
+      { clave: 'm1:running', valor: 0, pesado: false },
+    ]);
   });
 
   it('un rollo empezado SIN pesar vale 0 y no cuenta como pesado: no se estima', async () => {
     const meses = await servicio(escenarioDeInventario()).mesesDeInventario(ORG, { ahora: AHORA });
     const octubre = meses.find((m) => m.mes === '2026-10')!;
 
-    expect(octubre.abiertos).toEqual([{ clave: 'm1:inUse', valor: 0, pesado: false }]);
+    expect(octubre.abiertos).toEqual([
+      { clave: 'm1:inUse', valor: 0, pesado: false },
+      { clave: 'm1:running', valor: 0, pesado: false },
+    ]);
   });
 
   it('un mes sin conteo NO pierde sus compras: entran en el consumo del siguiente cerrado', async () => {
@@ -129,6 +136,42 @@ describe('ConsumoService — la identidad que hace que la regla esté bien', () 
 
     expect(ajustes).toBe(ajusteEsperado); // y está en papel, no leído de la salida
     expect(Math.round(sumaDeConsumos * 100) / 100).toBe(Math.round((compras - inventarioFinal + ajustes) * 100) / 100);
+  });
+});
+
+describe('ConsumoService — un rollo que se pesó y después se TERMINÓ no se cobra dos veces', () => {
+  const DICIEMBRE = dia('2026-12-20');
+
+  it('sin pesar → pesado → terminado: el +5 de octubre se revierte en noviembre y Σ consumos = compras − inventario', async () => {
+    const meses = await servicio(escenarioDeInventario({ pesarOctubre: true, terminarRollo: true })).mesesDeInventario(ORG, {
+      ahora: DICIEMBRE,
+    });
+    const consumos = consumoPorMes(meses);
+
+    // La casilla vacía de noviembre SE EMITE: sin la clave en los dos meses el ajuste no se revierte.
+    expect(meses.find((m) => m.mes === '2026-11')!.abiertos).toEqual([
+      { clave: 'm1:inUse', valor: 0, pesado: false },
+      { clave: 'm1:running', valor: 0, pesado: false },
+    ]);
+    expect(consumos.slice(0, 4).map((c) => [c.mes, c.consumo, c.ajuste])).toEqual([
+      ['2026-08', 70, 0],
+      ['2026-09', 10, 0],
+      ['2026-10', 10, 5], // 40 + 10 − 45 + 5
+      ['2026-11', 0, -5], // 45 + 30 − 70 − 5: el rollo terminó y su valor ya se había consumido
+    ]);
+
+    // La igualdad ORIGINAL, sin el término de ajustes: el ciclo se cerró y los ajustes se cancelan.
+    const sumaDeConsumos = consumos.reduce((s, c) => s + c.consumo, 0);
+    const compras = meses.reduce((s, m) => s + m.compras, 0);
+    expect(ajustesDesdeLasEntradas(meses)).toBe(0);
+    expect(sumaDeConsumos).toBe(compras - consumos.at(-1)!.inventarioFinal); // 90 = 160 − 70
+    expect(sumaDeConsumos).toBe(90);
+  });
+
+  it('el hermano: mientras el rollo pesado SIGUE en el estante, el ajuste sí queda (+5) y el estante lo descuenta', async () => {
+    const meses = await servicio(escenarioDeInventario({ pesarOctubre: true })).mesesDeInventario(ORG, { ahora: AHORA });
+
+    expect(ajustesDesdeLasEntradas(meses)).toBe(5);
   });
 });
 

@@ -103,10 +103,17 @@ export interface OpcionesDelEscenario {
   variado?: boolean;
   /** Octubre con `n` sellados en vez de 4 (un dígito de más fabrica ganancia). */
   sellados?: number;
+  /**
+   * Noviembre SE CIERRA y el rollo empezado se TERMINÓ (0 en uso, 7 sellados: los 4 de octubre
+   * más los 3 comprados el 05/11). Es el final del ciclo «sin pesar → pesado → terminado» que
+   * con `pesarOctubre` deja el `+5` del ajuste sin revertir si la casilla vacía no se emite.
+   * Usar con un `ahora` de diciembre.
+   */
+  terminarRollo?: boolean;
 }
 
 export function escenarioDeInventario(opciones: OpcionesDelEscenario = {}): BaseFalsa {
-  const { pesarOctubre = false, sinSeptiembre = false, variado = false, sellados = 4 } = opciones;
+  const { pesarOctubre = false, sinSeptiembre = false, variado = false, sellados = 4, terminarRollo = false } = opciones;
   return baseFalsa({
     material: [
       { id: 'm1', organizationId: ORG, name: 'PLA Negro', type: 'PLA', brand: 'Sunlu', color: 'Negro', rollPrice: 10, rollGrams: 1000, status: 'ACTIVE' },
@@ -129,11 +136,13 @@ export function escenarioDeInventario(opciones: OpcionesDelEscenario = {}): Base
       cierre('sm8', '2026-08-01', '2026-09-02'),
       ...(sinSeptiembre ? [] : [cierre('sm9', '2026-09-01', '2026-10-02')]),
       cierre('sm10', '2026-10-01', '2026-11-02'),
+      ...(terminarRollo ? [cierre('sm11', '2026-11-01', '2026-12-02')] : []),
     ],
     stockCount: [
       conteo('c8', '2026-08-01', 3, 1, null),
       ...(sinSeptiembre ? [] : [conteo('c9', '2026-09-01', 4, 1, null)]),
       conteo('c10', '2026-10-01', sellados, 1, pesarOctubre ? 500 : null),
+      ...(terminarRollo ? [conteo('c11', '2026-11-01', sellados + 3, 0, null)] : []),
       ...(variado
         ? [
             conteo('c8b', '2026-08-01', 1, 0, null, 'm2'),

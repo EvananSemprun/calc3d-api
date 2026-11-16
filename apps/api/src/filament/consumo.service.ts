@@ -285,7 +285,18 @@ export class ConsumoService {
         { clave: `${c.materialId}:running`, rollos: c.running, gramos: c.runningGramos },
       ];
       for (const x of casillas) {
-        if (x.rollos <= 0) continue;
+        // ⚠️ La casilla VACÍA también se emite (valor 0, sin pesar), siempre que la
+        // ficha tenga fila de conteo este mes. Si se omitiera, un rollo que se pesó
+        // un mes y se TERMINÓ al siguiente dejaba su clave en un solo mes y
+        // `consumoPorMes` (que solo compara claves presentes en los dos) nunca
+        // revertía el `+v` del ajuste: gasto reconocido dos veces. Con la clave en
+        // los dos meses, al terminarse da −v y cancela. Unir fichas sigue sin
+        // generar ajuste: `unir` borra las filas de TODOS los meses, así que la
+        // clave no queda en ninguno.
+        if (x.rollos <= 0) {
+          abiertos.push({ clave: x.clave, valor: 0, pesado: false });
+          continue;
+        }
         if (x.gramos === null || x.gramos === undefined) {
           abiertos.push({ clave: x.clave, valor: 0, pesado: false });
           continue;
