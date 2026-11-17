@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import {
   conciliacionesQueSeInvalidan,
-  mensajeDeConciliacionAfectada,
+  cuerpoDeAvisoDeConciliacion,
   type ConciliacionParaAviso,
 } from '@calc3d/shared';
 
@@ -67,15 +67,9 @@ export async function exigirConfirmacionDeConciliacion(
   const afectadas = conciliacionesQueSeInvalidan(fechas, conciliaciones);
   if (afectadas.length === 0) return;
 
-  throw new BadRequestException({
-    statusCode: 400,
-    error: 'Bad Request',
-    message: mensajeDeConciliacionAfectada(afectadas),
-    // Para que el panel ofrezca "anular esta conciliación" sin adivinar cuál.
-    conciliacionesAfectadas: afectadas.map((c) => ({
-      id: c.id,
-      date: c.date instanceof Date ? c.date.toISOString().slice(0, 10) : c.date.slice(0, 10),
-      status: c.status,
-    })),
-  });
+  // ⚠️ El cuerpo lo ARMA `shared`, no este archivo: el panel lo lee con
+  // `leerAvisoDeConciliacion` del mismo módulo, así que una sola definición
+  // decide la clave y el texto. Escrito acá a mano, renombrar un campo apagaba
+  // el botón «Guardar igual» del panel sin romper ningún test.
+  throw new BadRequestException(cuerpoDeAvisoDeConciliacion(afectadas));
 }

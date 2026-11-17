@@ -789,6 +789,37 @@ en el repo web: se sobrescribe al sincronizar.
         hace `findMany` sobre `cashReconciliation` y ninguno la tenía. Un mock que
         no modela lo que la consulta pide rompe en cuanto la consulta crece — ya
         había pasado con el `include` de las recepciones.
+      - ⚠️ **EL CUERPO DEL 400 LO ARMA `shared`, NO ESTE SERVICIO** (2026-11-17,
+        shared 0.102.0). `conciliacion-guard.ts` llama a
+        `cuerpoDeAvisoDeConciliacion(afectadas)` y el panel lo lee con
+        `leerAvisoDeConciliacion`, las dos del mismo archivo. **Por qué**: el
+        panel reconoce este 400 entre todos los demás por la clave
+        `conciliacionesAfectadas`, y escrita a mano en los dos lados renombrarla
+        acá **apagaba el botón «Guardar igual» sin romper ningún test** — el
+        cuerpo no estaba cubierto por ninguna aserción de los 64 (verificado:
+        `grep conciliacionesAfectadas conciliacion-cableado.spec.ts` daba vacío).
+        Hoy lo cubren 7 tests en `calc/conciliacion-aviso.spec.ts`.
+      - ⚠️ **EL MISMO DÍA CUENTA, Y ESO NO ES UN BUG: ES LA SEMÁNTICA** (medido
+        el 2026-11-17 contra el servidor local). `CashReconciliation.date` es un
+        DÍA de negocio a medianoche UTC —**no tiene hora**, ni columna ni nada
+        que la guarde— y el esperado se corta con `businessCash(ledger, dia)`,
+        que compara `d.slice(0,10) <= hasta`, o sea **inclusive**. Medido: con
+        una conciliación CONFIRMADA del 30/09 en `stale: false`, registrar una
+        venta del **mismo 30/09** la deja en `stale: true`; borrarla la devuelve
+        a `false`. O sea que el aviso **dice la verdad**.
+        - **Lo que sí cambia y lo que no**: `expectedUsd` y `differenceUsd`
+          quedan CONGELADOS en la confirmada (medidos: 133.22 y 0 antes y
+          después). `stale` es solo la marca de «recalculame»: **nada de plata
+          ya confirmada se mueve solo**. Una DRAFT sí cambia su esperado.
+        - ⚠️ **Pero va a sonar SIEMPRE que cierre la caja y siga vendiendo ese
+          día**, que es el caso normal del dueño («cierro a las 3 y a las 4 me
+          llega un cliente»). Medido en la base local: 1,58 movimientos por día
+          con actividad. Un aviso que suena con todo bien se aprende a ignorar,
+          y ese es el riesgo real de dejarlo así. **La decisión es del dueño y
+          toca plata** (el `esperado`, el `stale`, y con
+          `autoAttributeShortfall` encendido —hoy en `false` en su única
+          cuenta— un faltante se vuelve deuda contra alguien): no se cambia por
+          iniciativa propia.
     - ⚠️ **UNA CUOTA ANULADA NO AMORTIZA, Y CAJA LO IGNORABA (2026-10-10).**
       Anular no borra: la fila queda en el historial con su motivo y el saldo
       **vuelve a subir**. Deuda lo hacía (`serialize()` calcula sobre los
