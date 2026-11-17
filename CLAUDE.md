@@ -820,6 +820,14 @@ en el repo web: se sobrescribe al sincronizar.
           `autoAttributeShortfall` encendido —hoy en `false` en su única
           cuenta— un faltante se vuelve deuda contra alguien): no se cambia por
           iniciativa propia.
+        - ✅ **DECIDIDO POR EL DUEÑO EL 2026-11-17: SE DEJA ASÍ.** El aviso del
+          mismo día **no es un bug y no se "arregla"** — suena porque el
+          movimiento sí cambia el esperado. Lo que bajó el costo fue cerrar el
+          callejón: ahora es un clic en «Guardar igual», no un formulario que no
+          guarda. Si alguien vuelve a leer este bloque pensando en silenciar el
+          mismo día o en darle hora a la conciliación (migración + `businessCash`
+          cortando por instante), eso ya se evaluó y se descartó: **preguntar
+          antes de volver a abrirlo.**
     - ⚠️ **UNA CUOTA ANULADA NO AMORTIZA, Y CAJA LO IGNORABA (2026-10-10).**
       Anular no borra: la fila queda en el historial con su motivo y el saldo
       **vuelve a subir**. Deuda lo hacía (`serialize()` calcula sobre los
