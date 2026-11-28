@@ -31,7 +31,18 @@ import {
  * definición de «lo que te llegó», y el día que una de las dos cambie, Caja y
  * Compras dirían cosas distintas de la misma factura.
  */
-const totalesDeFactura = (factura: {
+/*
+ * ⚠️ **El envío, acá, casi nunca cambia el resultado, y eso está medido.** Caja
+ * solo usa `pagado` y `anticipo`, y `anticipo` sale de `valorRecibido`. Lo
+ * recibido CON recepción ya trae el envío en el monto de su gasto, así que el
+ * envío solo mueve `valorRecibido` en lo «recibido SIN recepción» (filas
+ * anteriores a la fase 2, o `received` subido a mano). Con el flujo de hoy esa
+ * combinación no nace: el envío se fija con nada recibido y toda recepción
+ * posterior crea su gasto. Se pasa igual —y se exporta para probarlo con datos
+ * sintéticos (`totales-de-factura.spec.ts`)— para que `total` no mienta el día
+ * que alguien lo use y para que una fila vieja no se lea como anticipo.
+ */
+export const totalesDeFactura = (factura: {
   extraCharges?: unknown;
   lines: (LineaParaReparto & {
     received: number;
