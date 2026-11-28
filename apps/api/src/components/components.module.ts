@@ -25,6 +25,7 @@ import {
 } from '@calc3d/shared';
 import { costeoUsaFicha, rechazoDeBorrado, tieneHistorial } from '../common/borrar-ficha';
 import { exigirAfectadas, exigirAmbasPropias, exigirFichasDistintas, renombrarEnCosteo } from '../common/unir-fichas';
+import { ultimaCompraDeInsumo } from '../common/ultima-compra-de-insumo';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
@@ -148,11 +149,7 @@ export class ComponentsService {
     const [compras, lineasDeFactura, ultima] = await Promise.all([
       db.expense.count({ where: { componentId: origenId, organizationId } }),
       db.purchaseInvoiceLine.count({ where: { componentId: origenId, invoice: { organizationId } } }),
-      db.expense.findFirst({
-        where: { organizationId, componentId: { in: [origenId, destinoId] }, quantity: { gt: 0 } },
-        orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
-        select: { amount: true, quantity: true, componentId: true, purchaseInvoiceLineId: true, source: true },
-      }),
+      ultimaCompraDeInsumo(db, organizationId, [origenId, destinoId]),
     ]);
     const productos = await db.storeProduct.findMany({ where: { organizationId }, select: { id: true, input: true } });
     const costeosPorRenombrar = productos

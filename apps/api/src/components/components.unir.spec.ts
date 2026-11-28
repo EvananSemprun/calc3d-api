@@ -136,6 +136,15 @@ describe('ComponentsService.unir', () => {
       expect(vista.paquete?.despues).toBe(9.84);
     });
 
+    it('una compra MIGRATION posterior no tapa a la Registrar compra del 12/11: el paquete queda en $9,84', async () => {
+      const b = produccion();
+      b.estado().expense.push(compra('e-migr', 'llavero', 99, 1, '2026-11-25', ORG, { source: 'MIGRATION' }));
+
+      const vista = await unir(b);
+
+      expect(vista.paquete).toEqual({ unidades: 100, antes: 9.86, despues: 9.84 });
+    });
+
     it('la importada, si es la última, se lee por UNIDAD aunque su ficha tenga otro paquete', async () => {
       const b = escenario(); // solo la de «Argollas»: $7,27 por 25 unidades
 

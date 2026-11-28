@@ -40,6 +40,7 @@ import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { exigirConfirmacionDeConciliacion } from '../common/conciliacion-guard';
 import type { Prisma } from '@prisma/client';
+import { ultimaCompraDeInsumo } from '../common/ultima-compra-de-insumo';
 import { PrismaService } from '../prisma/prisma.service';
 import { ExpensesModule } from '../expenses/expenses.module';
 import { ExpensesService } from '../expenses/expenses.service';
@@ -884,10 +885,11 @@ export class PurchaseInvoicesService {
    *
    * - Al RECIBIR (`siEsLaUltima`): solo si el gasto recién creado es la última
    *   compra; si hay una posterior, ese precio es más nuevo y no se toca.
-   * - Al DESHACER (sin opción): el inverso exacto. El paquete queda como lo deja
-   *   la última compra que QUEDA, con la misma regla por origen. Sin ninguna
-   *   compra con cantidad se deja el precio que había: ponerlo en 0 haría
-   *   cotizar gratis, igual que con el rollo.
+   * - Al DESHACER (sin opción): el inverso exacto, y solo si la recepción
+   *   borrada ERA la última compra (eso lo decide `unreceive` antes de borrar).
+   *   El paquete queda como lo deja la última compra que QUEDA, con la misma
+   *   regla por origen. Sin ninguna compra con cantidad se deja el precio que
+   *   había: ponerlo en 0 haría cotizar gratis, igual que con el rollo.
    */
   private async paqueteSigueALaUltimaCompra(
     tx: Prisma.TransactionClient,
@@ -897,11 +899,7 @@ export class PurchaseInvoicesService {
   ) {
     const ficha = await tx.component.findFirst({ where: { id: componentId, organizationId } });
     if (!ficha) return;
-    const ultima = await tx.expense.findFirst({
-      where: { organizationId, componentId, quantity: { gt: 0 } },
-      orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
-      select: { id: true, amount: true, quantity: true, purchaseInvoiceLineId: true, source: true },
-    });
+    const ultima = await ultimaCompraDeInsumo(tx, organizationId, [componentId]);
     if (!ultima) return;
     if (opciones.siEsLaUltima !== undefined && ultima.id !== opciones.siEsLaUltima) return;
     const paquete = paqueteDesdeCompraDeInsumo(
@@ -974,13 +972,19 @@ export class PurchaseInvoicesService {
     // bajar `received` deja la línea mintiendo, y bajar `received` sin borrar
     // el gasto deja la compra duplicada al volver a recibir.
     await this.prisma.$transaction(async (tx) => {
+      // ¿La recepción que se borra ERA la compra más reciente de la ficha? Se
+      // pregunta ANTES de borrar. Si después hubo otra compra, el precio ya viene
+      // de esa y no se toca: es la regla simétrica a la de recibir.
+      const eraLaUltima =
+        gasto.componentId != null &&
+        (await ultimaCompraDeInsumo(tx, organizationId, [gasto.componentId]))?.id === gasto.id;
       await tx.expense.delete({ where: { id: gasto.id } });
       await tx.purchaseInvoiceLine.update({
         where: { id: lineId },
         data: { received: linea.received - cantidad },
       });
       // El inverso de recibir: el paquete vuelve al de la última compra que queda.
-      if (gasto.componentId) await this.paqueteSigueALaUltimaCompra(tx, organizationId, gasto.componentId);
+      if (eraLaUltima && gasto.componentId) await this.paqueteSigueALaUltimaCompra(tx, organizationId, gasto.componentId);
     });
 
     // Fuera de la transacción: el precio del rollo tiene que volver al de la

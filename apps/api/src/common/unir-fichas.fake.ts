@@ -40,6 +40,8 @@ type Donde = Record<string, unknown>;
 
 function coincide(estado: Estado, tabla: keyof Estado, fila: Fila, where: Donde = {}): boolean {
   return Object.entries(where).every(([campo, cond]) => {
+    // `OR` es un operador de Prisma: alguna de las condiciones.
+    if (campo === 'OR') return (cond as Donde[]).some((c) => coincide(estado, tabla, fila, c));
     if (campo === 'invoice' && tabla === 'purchaseInvoiceLine') {
       const factura = estado.purchaseInvoice.find((f) => f.id === fila.invoiceId);
       return !!factura && coincide(estado, 'purchaseInvoice', factura, cond as Donde);
@@ -48,7 +50,8 @@ function coincide(estado: Estado, tabla: keyof Estado, fila: Fila, where: Donde 
     if (cond && typeof cond === 'object' && !esFecha(cond)) {
       const c = cond as { in?: unknown[]; gt?: unknown; gte?: unknown; lt?: unknown; lte?: unknown; not?: unknown };
       if (c.in) return c.in.some((x) => igual(x, v));
-      if ('not' in c) return !igual(v, c.not);
+      // `{ not: null }` = «tiene valor»: un campo ausente es null en la base.
+      if ('not' in c) return c.not === null ? v != null : !igual(v, c.not);
       const n = (x: unknown) => (esFecha(x) ? x.getTime() : typeof x === 'number' ? x : NaN);
       const comparadores: [unknown, (a: number, b: number) => boolean][] = [
         [c.gt, (a, b) => a > b],

@@ -60,6 +60,12 @@ const FILAS = {
  */
 const coincide = (fila: Record<string, unknown>, where: Record<string, unknown>): boolean =>
   Object.entries(where).every(([k, v]) => {
+    // `OR` e `in` también son operadores (la consulta de «la última compra legible»).
+    if (k === 'OR') return (v as Record<string, unknown>[]).some((w) => coincide(fila, w));
+    if (v && typeof v === 'object' && 'in' in (v as Record<string, unknown>)) {
+      return ((v as { in: unknown[] }).in).includes(fila[k]);
+    }
+    if (v && typeof v === 'object' && (v as { not?: unknown }).not === null) return fila[k] != null;
     // ⚠️ `{ not: x }` es un OPERADOR de Prisma, no un valor. Compararlo con
     // `===` no casaba nunca, así que un `where` con `not` no encontraba NADA y
     // los tests de "no se rechaza contra sí misma" pasaban sin probar nada.
@@ -2803,5 +2809,85 @@ describe('PurchaseInvoicesService — deshacer la recepción de un insumo', () =
     await servicio(p).unreceive(ORG, 'f1', 'l1');
 
     expect(p.component.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * AJUSTES DE LA REVISIÓN (28/11). (1) Deshacer solo recalcula si la recepción
+ * que se borra ERA la compra más reciente de la ficha: la regla simétrica a la
+ * de Recibir. (2) «La compra más reciente» solo mira compras que la regla sabe
+ * leer (con factura, MANUAL o EXCEL_IMPORT): una RECONCILIATION o MIGRATION no
+ * tapa a la última válida.
+ */
+describe('PurchaseInvoicesService — la última compra de un insumo, según la revisión', () => {
+  const gasto = (id: string, fecha: string, amount: number, quantity: number, over: Record<string, unknown> = {}) => ({
+    id,
+    organizationId: ORG,
+    componentId: 'ins-mio',
+    materialId: null,
+    amount,
+    quantity,
+    date: new Date(`${fecha}T00:00:00Z`),
+    createdAt: new Date(`${fecha}T15:00:00Z`),
+    source: 'MANUAL',
+    purchaseInvoiceLineId: null,
+    ...over,
+  });
+  const c0009 = (gastos: Record<string, unknown>[], received: number) =>
+    makePrisma(
+      {
+        ...FACTURA_VACIA,
+        supplierId: 'prov-mio',
+        lines: [
+          linea({
+            materialId: null,
+            material: null,
+            componentId: 'ins-mio',
+            component: { id: 'ins-mio', name: 'Argolla llavero' },
+            quantity: 100,
+            unitPrice: 0.0986,
+            received,
+          }),
+        ],
+      },
+      gastos,
+    );
+  const recepcionC0009 = () => gasto('g-c0009', '2026-11-28', 9.86, 100, { purchaseInvoiceLineId: 'l1' });
+  const paqueteFijado = (p: ReturnType<typeof makePrisma>) => p.component.updateMany.mock.calls.map((c: any) => c[0]);
+
+  it('deshacer con una Registrar compra POSTERIOR (30/11) no mueve el precio: ese viene de una compra más nueva', async () => {
+    const gastos = [gasto('manual-12', '2026-11-12', 9.84, 1), recepcionC0009(), gasto('manual-30', '2026-11-30', 12, 1)];
+    const p = c0009(gastos, 100);
+
+    await servicio(p).unreceive(ORG, 'f1', 'l1');
+
+    expect(gastos.map((g) => g.id)).toEqual(['manual-12', 'manual-30']);
+    expect(p.component.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('hermano: sin compra posterior, deshacer la C-0009 vuelve al precio de la que queda ($9,84)', async () => {
+    const p = c0009([gasto('manual-12', '2026-11-12', 9.84, 1), recepcionC0009()], 100);
+
+    await servicio(p).unreceive(ORG, 'f1', 'l1');
+
+    expect(paqueteFijado(p)).toEqual([{ where: { id: 'ins-mio', organizationId: ORG }, data: { packagePrice: 9.84 } }]);
+  });
+
+  it('deshacer: una MIGRATION que queda no tapa a la Registrar compra del 12/11', async () => {
+    const gastos = [gasto('manual-12', '2026-11-12', 9.84, 1), gasto('migr', '2026-11-25', 50, 1, { source: 'MIGRATION' }), recepcionC0009()];
+    const p = c0009(gastos, 100);
+
+    await servicio(p).unreceive(ORG, 'f1', 'l1');
+
+    expect(paqueteFijado(p)).toEqual([{ where: { id: 'ins-mio', organizationId: ORG }, data: { packagePrice: 9.84 } }]);
+  });
+
+  it('recibir: una RECONCILIATION posterior no impide que la C-0009 fije el paquete en $9,86', async () => {
+    const gastos = [gasto('manual-12', '2026-11-12', 9.84, 1), gasto('conc', '2026-11-30', 50, 1, { source: 'RECONCILIATION' })];
+    const p = c0009(gastos, 0);
+
+    await servicio(p).receive(ORG, 'f1', 'l1', { quantity: 100, date: '2026-11-28' } as never);
+
+    expect(paqueteFijado(p)).toEqual([{ where: { id: 'ins-mio', organizationId: ORG }, data: { packagePrice: 9.86 } }]);
   });
 });
