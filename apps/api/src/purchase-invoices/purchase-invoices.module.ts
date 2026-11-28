@@ -518,22 +518,25 @@ export class PurchaseInvoicesService {
    * puerta de atrás.
    */
   async update(organizationId: string, id: string, dto: PurchaseInvoiceUpsertDto) {
-    const actual = await this.mia(organizationId, id);
-    if (actual.voidedAt) throw new BadRequestException('La factura está anulada');
-    const recibidas = actual.lines.filter((l) => l.received > 0);
-    if (recibidas.length) {
-      throw new BadRequestException(
-        `Ya recibiste ${recibidas.length} línea(s) de esta factura: corregir las líneas dejaría esas compras colgando. Deshaz esas recepciones ("Deshacer recepción", en cada línea) y después corrígela.`,
-      );
-    }
+    // Lectura temprana: el 400 rápido, sin abrir una transacción.
+    this.exigirCorregible(await this.mia(organizationId, id));
     await this.validarReferencias(organizationId, dto);
     await this.numeroDelProveedorLibre(organizationId, dto, id);
-    // ⚠️ El envío NO viaja al corregir (tiene su propia puerta), pero se sigue
-    // repartiendo sobre las líneas nuevas: si ya no valen nada, no hay con qué.
     const lineas = this.datosDeLinea(dto);
-    this.exigirValorParaElCargo(lineas, actual.extraCharges == null ? null : n(actual.extraCharges));
 
     const f = await this.prisma.$transaction(async (tx) => {
+      /**
+       * ⚠️ **La regla se vuelve a mirar DETRÁS DEL CANDADO**, el mismo que toman
+       * `receive` y `fijarCargo`. Entre la lectura de arriba y el borrado de las
+       * líneas, otra petición pudo recibir (y rehacerlas dejaría ese gasto
+       * colgando) o fijar el envío (y las líneas nuevas podrían valer $0).
+       */
+      await this.bloquearFactura(tx, organizationId, id);
+      const actual = await this.mia(organizationId, id, tx);
+      this.exigirCorregible(actual);
+      // ⚠️ El envío NO viaja al corregir (tiene su propia puerta), pero se sigue
+      // repartiendo sobre las líneas nuevas: si ya no valen nada, no hay con qué.
+      this.exigirValorParaElCargo(lineas, actual.extraCharges == null ? null : n(actual.extraCharges));
       await tx.purchaseInvoiceLine.deleteMany({ where: { invoiceId: id } });
       return tx.purchaseInvoice.update({
         where: { id },
@@ -549,6 +552,17 @@ export class PurchaseInvoicesService {
       });
     });
     return this.serializar(f);
+  }
+
+  /** Anulada o con algo recibido, la factura no se corrige (ver `update`). */
+  private exigirCorregible(f: { voidedAt: Date | null; lines: { received: number }[] }) {
+    if (f.voidedAt) throw new BadRequestException('La factura está anulada');
+    const recibidas = f.lines.filter((l) => l.received > 0);
+    if (recibidas.length) {
+      throw new BadRequestException(
+        `Ya recibiste ${recibidas.length} línea(s) de esta factura: corregir las líneas dejaría esas compras colgando. Deshaz esas recepciones ("Deshacer recepción", en cada línea) y después corrígela.`,
+      );
+    }
   }
 
   // ---------- envío / otros cargos ----------

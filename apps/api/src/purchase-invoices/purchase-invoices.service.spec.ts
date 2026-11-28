@@ -3351,12 +3351,56 @@ describe('PurchaseInvoicesService — fijar el envío y recibir a la vez', () =>
     expect(p.expense.create).not.toHaveBeenCalled();
   });
 
-  it.each(['fijarCargo', 'receive'] as const)(
+  /**
+   * CORREGIR LA FACTURA también entra en la carrera: borra y rehace las líneas.
+   * Si OTRA petición recibió entre la lectura y la escritura, rehacerlas dejaría
+   * ese gasto apuntando a una línea que ya no existe (y el `SET NULL` lo vuelve
+   * un gasto normal que mueve la caja).
+   */
+  it('⚠️ corregir cuando OTRA petición recibió después de la lectura → 400, y no borra las líneas', async () => {
+    const factura = { ...FACTURA_VACIA, lines: lineas() };
+    const p = makePrisma(factura);
+    intercalar(p, () => {
+      (factura.lines[0] as Record<string, unknown>).received = 1;
+    });
+
+    await expect(servicio(p).update(ORG, 'f1', ALTA as never)).rejects.toThrow(/Ya recibiste 1 línea/);
+    expect(p.purchaseInvoiceLine.deleteMany).not.toHaveBeenCalled();
+    expect(p.purchaseInvoice.update).not.toHaveBeenCalled();
+  });
+
+  it('⚠️ corregir a líneas de $0 cuando OTRA petición fijó el envío después de la lectura → 400, sin escribir', async () => {
+    const factura: Record<string, unknown> = { ...FACTURA_VACIA, lines: lineas() };
+    const p = makePrisma(factura);
+    intercalar(p, () => {
+      factura.extraCharges = 2;
+    });
+
+    await expect(
+      servicio(p).update(ORG, 'f1', {
+        date: '2026-11-28',
+        lines: [{ materialId: 'mat-mio', quantity: 1, unitPrice: 0 }],
+      } as never),
+    ).rejects.toThrow(/vale \$0/);
+    expect(p.purchaseInvoiceLine.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('hermano: sin nadie en medio, corregir rehace las líneas', async () => {
+    const p = makePrisma({ ...FACTURA_VACIA, lines: lineas() });
+
+    await servicio(p).update(ORG, 'f1', ALTA as never);
+
+    expect(p.purchaseInvoiceLine.deleteMany).toHaveBeenCalled();
+    expect(p.purchaseInvoice.update).toHaveBeenCalled();
+  });
+
+  it.each(['fijarCargo', 'receive', 'update'] as const)(
     '%s bloquea la fila de la factura (FOR UPDATE) antes de leer lo que usa',
     async (metodo) => {
       const p = makePrisma({ ...FACTURA_VACIA, lines: lineas() });
       const s = servicio(p);
       if (metodo === 'fijarCargo') await s.fijarCargo(ORG, 'f1', { extraCharges: 2 });
+      else if (metodo === 'update') await s.update(ORG, 'f1', ALTA as never);
       else await s.receive(ORG, 'f1', 'lA', { quantity: 1 } as never);
 
       const candado = p.$queryRaw.mock.calls.find((c: any) => (c[0] as string[]).join('?').includes('FOR UPDATE'));
