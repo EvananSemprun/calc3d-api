@@ -3986,11 +3986,11 @@ estos guardianes (una lista fija dejó 19 formas sin corregir).
 `receive()` de una línea con `componentId` (un insumo que **ya existía**), **dentro de la misma transacción**: si el gasto recién creado es la compra **más reciente** de la ficha (`date` desc, `createdAt` desc, `quantity > 0`), `packagePrice = paqueteDesdeCompraDeInsumo(...)`. Si hay una compra posterior, no se toca. Espejo de `recalcularPrecioDelRollo`, con dos diferencias deliberadas:
 
 - ⚠️ **Solo al recibir, y solo si es la última.** No se recalcula desde «la última compra» en general: Registrar compra deja **elegir** no actualizar el precio (checkbox), y recalcular desde una compra MANUAL pisaría esa decisión.
-- ⚠️ **Deshacer la recepción NO devuelve el precio anterior** (deuda conocida, fuera del plan del 28/11). El filamento sí lo hace.
+- **Deshacer la recepción es el inverso exacto** (`unreceive`, misma transacción, misma función): el paquete queda como lo deja la **última compra que QUEDA**, con la misma regla por origen (una Registrar compra de $9,84 por 1 paquete → $9,84; la importada de $7,27 por 25 → $29,08 el paquete de 100). Sin ninguna compra con cantidad se deja el precio que había: ponerlo en 0 haría cotizar gratis, igual que con el rollo. Acá SÍ se recalcula desde una compra MANUAL, a propósito: es volver al estado de antes de recibir.
 - El insumo que **nace** al recibir no se reescribe: ya nace con el precio de la compra y `unitsPerPackage: 1`.
 - La escritura es `updateMany` con `organizationId` en el `where`.
 - **La C-0009** (100 × $0,0986, sin recibir el 28/11): al recibirla entera o en parte, «Argolla llavero» queda en **$9,86** el paquete de 100, lo mismo que el dueño puso a mano. Una C-0009 ya recibida antes de este cambio **no se recalcula sola**.
-- Regresión: 8 tests en `purchase-invoices.service.spec.ts` (el mock ahora **guarda** el gasto que crea `receive` y entiende `{ gt }`). Mutaciones: no actualizar **5**, ignorar «si es la última» **1**, leer la recepción como paquetes **4**.
+- Regresión: 8 tests de recibir + 6 de deshacer en `purchase-invoices.service.spec.ts` (el mock ahora **guarda** el gasto que crea `receive` y entiende `{ gt }`). Mutaciones: no actualizar al recibir **5**, ignorar «si es la última» **1**, leer la recepción como paquetes **4**; no recalcular al deshacer **3**, poner 0 sin compras **2**, exigir al deshacer que la borrada sea la última **3**.
 
 ### Borrar con historial: el rechazo ofrece la salida
 

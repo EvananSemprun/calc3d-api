@@ -856,7 +856,9 @@ export class PurchaseInvoicesService {
         data: { received: linea.received + dto.quantity },
       });
       // Solo un insumo que YA existía: el que nace acá ya nace con este precio.
-      if (linea.componentId) await this.paqueteSigueALaUltimaCompra(tx, organizationId, linea.componentId, gasto.id);
+      if (linea.componentId) {
+        await this.paqueteSigueALaUltimaCompra(tx, organizationId, linea.componentId, { siEsLaUltima: gasto.id });
+      }
       return matId;
     });
 
@@ -876,15 +878,22 @@ export class PurchaseInvoicesService {
    * La cuenta es `paqueteDesdeCompraDeInsumo`, la MISMA que usa Unir: con dos
    * cuentas, unir y recibir dirían precios distintos para la misma compra.
    *
-   * Dentro de la transacción de `receive()`: la recepción y el precio quedan
-   * juntos o ninguno. No se reintenta (regla: nunca reintentar con una
-   * transacción abierta).
+   * Dentro de la transacción de `receive()`/`unreceive()`: la recepción y el
+   * precio quedan juntos o ninguno. No se reintenta (regla: nunca reintentar con
+   * una transacción abierta).
+   *
+   * - Al RECIBIR (`siEsLaUltima`): solo si el gasto recién creado es la última
+   *   compra; si hay una posterior, ese precio es más nuevo y no se toca.
+   * - Al DESHACER (sin opción): el inverso exacto. El paquete queda como lo deja
+   *   la última compra que QUEDA, con la misma regla por origen. Sin ninguna
+   *   compra con cantidad se deja el precio que había: ponerlo en 0 haría
+   *   cotizar gratis, igual que con el rollo.
    */
   private async paqueteSigueALaUltimaCompra(
     tx: Prisma.TransactionClient,
     organizationId: string,
     componentId: string,
-    gastoId: string,
+    opciones: { siEsLaUltima?: string } = {},
   ) {
     const ficha = await tx.component.findFirst({ where: { id: componentId, organizationId } });
     if (!ficha) return;
@@ -893,7 +902,8 @@ export class PurchaseInvoicesService {
       orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
       select: { id: true, amount: true, quantity: true, purchaseInvoiceLineId: true, source: true },
     });
-    if (ultima?.id !== gastoId) return;
+    if (!ultima) return;
+    if (opciones.siEsLaUltima !== undefined && ultima.id !== opciones.siEsLaUltima) return;
     const paquete = paqueteDesdeCompraDeInsumo(
       { ...ultima, amount: Number(ultima.amount) },
       ficha.unitsPerPackage,
@@ -969,6 +979,8 @@ export class PurchaseInvoicesService {
         where: { id: lineId },
         data: { received: linea.received - cantidad },
       });
+      // El inverso de recibir: el paquete vuelve al de la última compra que queda.
+      if (gasto.componentId) await this.paqueteSigueALaUltimaCompra(tx, organizationId, gasto.componentId);
     });
 
     // Fuera de la transacción: el precio del rollo tiene que volver al de la

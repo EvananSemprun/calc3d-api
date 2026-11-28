@@ -2697,3 +2697,111 @@ describe('PurchaseInvoicesService — recibir un insumo que ya existe fija su pa
     expect(p.component.updateMany).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * DESHACER UNA RECEPCIÓN DE INSUMO DEVUELVE EL PRECIO DE LA COMPRA ANTERIOR
+ * (28/11): el inverso exacto de la tarea 4, como `unreceive` →
+ * `recalcularPrecioDelRollo` en el filamento. El paquete queda como lo deja la
+ * última compra que QUEDA, con la misma regla por origen. Sin ninguna compra
+ * con cantidad, se deja el precio que había: ponerlo en 0 haría cotizar gratis.
+ */
+describe('PurchaseInvoicesService — deshacer la recepción de un insumo', () => {
+  const gasto = (id: string, fecha: string, amount: number, quantity: number, over: Record<string, unknown> = {}) => ({
+    id,
+    organizationId: ORG,
+    componentId: 'ins-mio',
+    materialId: null,
+    amount,
+    quantity,
+    date: new Date(`${fecha}T00:00:00Z`),
+    createdAt: new Date(`${fecha}T15:00:00Z`),
+    source: 'MANUAL',
+    purchaseInvoiceLineId: null,
+    ...over,
+  });
+  /** La recepción de la C-0009: 100 × $0,0986, nacida de la línea l1. */
+  const recepcionC0009 = (over: Record<string, unknown> = {}) =>
+    gasto('g-c0009', '2026-11-28', 9.86, 100, { purchaseInvoiceLineId: 'l1', ...over });
+  const c0009Recibida = (gastos: Record<string, unknown>[]) =>
+    makePrisma(
+      {
+        ...FACTURA_VACIA,
+        supplierId: 'prov-mio',
+        lines: [
+          linea({
+            materialId: null,
+            material: null,
+            componentId: 'ins-mio',
+            component: { id: 'ins-mio', name: 'Argolla llavero' },
+            quantity: 100,
+            unitPrice: 0.0986,
+            received: 100,
+          }),
+        ],
+      },
+      gastos,
+    );
+  const paqueteFijado = (p: ReturnType<typeof makePrisma>) => p.component.updateMany.mock.calls.map((c: any) => c[0]);
+
+  it('queda la Registrar compra del 12/11 ($9,84 por 1 paquete de 100): el paquete vuelve a $9,84, no a $984', async () => {
+    const gastos = [gasto('manual', '2026-11-12', 9.84, 1), recepcionC0009()];
+    const p = c0009Recibida(gastos);
+
+    await servicio(p).unreceive(ORG, 'f1', 'l1');
+
+    expect(gastos.map((g) => g.id)).toEqual(['manual']);
+    expect(paqueteFijado(p)).toEqual([{ where: { id: 'ins-mio', organizationId: ORG }, data: { packagePrice: 9.84 } }]);
+  });
+
+  it('queda la importada del Excel ($7,27 por 25 UNIDADES): el paquete de 100 vuelve a $29,08', async () => {
+    const gastos = [gasto('excel', '2026-09-17', 7.27, 25, { source: 'EXCEL_IMPORT' }), recepcionC0009()];
+    const p = c0009Recibida(gastos);
+
+    await servicio(p).unreceive(ORG, 'f1', 'l1');
+
+    expect(paqueteFijado(p)).toEqual([{ where: { id: 'ins-mio', organizationId: ORG }, data: { packagePrice: 29.08 } }]);
+  });
+
+  it('con dos recepciones, deshacer la última deja el precio de la anterior (100 a $0,09 → $9,00)', async () => {
+    const gastos = [
+      gasto('g-primera', '2026-11-20', 4.5, 50, { purchaseInvoiceLineId: 'l1' }),
+      recepcionC0009({ quantity: 50, amount: 4.93 }),
+    ];
+    const p = c0009Recibida(gastos);
+
+    await servicio(p).unreceive(ORG, 'f1', 'l1');
+
+    expect(gastos.map((g) => g.id)).toEqual(['g-primera']);
+    expect(paqueteFijado(p)).toEqual([{ where: { id: 'ins-mio', organizationId: ORG }, data: { packagePrice: 9 } }]);
+  });
+
+  it('sin ninguna compra que quede, el precio se deja como estaba (no se pone en 0)', async () => {
+    const gastos = [recepcionC0009()];
+    const p = c0009Recibida(gastos);
+
+    await servicio(p).unreceive(ORG, 'f1', 'l1');
+
+    expect(gastos).toHaveLength(0);
+    expect(p.component.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('una compra que queda SIN cantidad no cuenta: el precio se deja como estaba', async () => {
+    const gastos = [gasto('sin-cantidad', '2026-11-12', 9.84, 0), recepcionC0009()];
+    const p = c0009Recibida(gastos);
+
+    await servicio(p).unreceive(ORG, 'f1', 'l1');
+
+    expect(p.component.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('deshacer una recepción de FILAMENTO no toca ningún insumo', async () => {
+    const gastos = [
+      { id: 'g-fil', organizationId: ORG, materialId: 'mat-mio', componentId: null, purchaseInvoiceLineId: 'l1', amount: 50, quantity: 2, date: new Date('2026-11-28'), createdAt: new Date('2026-11-28') },
+    ];
+    const p = makePrisma({ ...FACTURA_VACIA, lines: [linea({ quantity: 2, unitPrice: 25, received: 2 })] }, gastos);
+
+    await servicio(p).unreceive(ORG, 'f1', 'l1');
+
+    expect(p.component.updateMany).not.toHaveBeenCalled();
+  });
+});
