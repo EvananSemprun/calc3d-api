@@ -3,6 +3,8 @@ import {
   PurchaseInvoicePaymentSchema,
   PurchaseInvoiceUpsertSchema,
   PurchaseReceiveSchema,
+  PurchaseInvoiceCreateSchema,
+  PurchaseInvoiceExtraChargesSchema,
 } from './api';
 
 /**
@@ -519,5 +521,73 @@ describe('PurchaseInvoiceLineSchema: el descuento', () => {
 
   it('una línea vieja (solo unitPrice) sigue entrando igual', () => {
     expect(PurchaseInvoiceLineSchema.safeParse({ ...base, unitPrice: 7 }).success).toBe(true);
+  });
+});
+
+/**
+ * ENVÍO / OTROS CARGOS (fase 3, tarea 6): en USD, o en otra moneda con el
+ * NOMBRE de la tasa (la tasa la resuelve el servidor, igual que en un abono).
+ */
+describe('PurchaseInvoiceExtraChargesSchema', () => {
+  it('en USD → se acepta', () => {
+    expect(PurchaseInvoiceExtraChargesSchema.safeParse({ extraCharges: 2 }).success).toBe(true);
+  });
+
+  it('en Bs: nombre de la tasa + lo pagado en ella → se acepta', () => {
+    expect(
+      PurchaseInvoiceExtraChargesSchema.safeParse({
+        extraChargesCurrencyLabel: 'Binance / USDT',
+        extraChargesForeign: 500,
+      }).success,
+    ).toBe(true);
+  });
+
+  it('sin nada → se acepta: es quitar el envío', () => {
+    expect(PurchaseInvoiceExtraChargesSchema.safeParse({}).success).toBe(true);
+  });
+
+  it('la tasa sin el monto (o al revés) → se rechaza', () => {
+    expect(
+      PurchaseInvoiceExtraChargesSchema.safeParse({ extraChargesCurrencyLabel: 'Binance / USDT' }).success,
+    ).toBe(false);
+    expect(PurchaseInvoiceExtraChargesSchema.safeParse({ extraChargesForeign: 500 }).success).toBe(false);
+  });
+
+  it('un envío negativo → se rechaza', () => {
+    const r = PurchaseInvoiceExtraChargesSchema.safeParse({ extraCharges: -2 });
+    expect(r.success).toBe(false);
+    if (r.success) return;
+    expect(r.error.issues.map((i) => i.message).join(' | ')).toMatch(/envío no puede ser negativo/i);
+  });
+
+  it('lo pagado en Bs en cero o negativo → se rechaza', () => {
+    expect(
+      PurchaseInvoiceExtraChargesSchema.safeParse({
+        extraChargesCurrencyLabel: 'Binance / USDT',
+        extraChargesForeign: 0,
+      }).success,
+    ).toBe(false);
+  });
+
+  it('⚠️ la TASA no viaja: si el cliente la manda, se descarta', () => {
+    const r = PurchaseInvoiceExtraChargesSchema.parse({
+      extraChargesCurrencyLabel: 'Binance / USDT',
+      extraChargesForeign: 500,
+      extraChargesRate: 1,
+    } as never);
+    expect('extraChargesRate' in r).toBe(false);
+  });
+});
+
+describe('El envío entra al CREAR; al corregir la factura no viaja', () => {
+  const factura = { date: '2026-11-28', lines: [{ materialId: 'mat', quantity: 1, unitPrice: 10 }] };
+
+  it('PurchaseInvoiceCreateSchema lo acepta', () => {
+    expect(PurchaseInvoiceCreateSchema.parse({ ...factura, extraCharges: 2 }).extraCharges).toBe(2);
+  });
+
+  it('PurchaseInvoiceUpsertSchema (corregir) lo descarta: el envío tiene su propia puerta', () => {
+    const r = PurchaseInvoiceUpsertSchema.parse({ ...factura, extraCharges: 2 } as never);
+    expect('extraCharges' in r).toBe(false);
   });
 });

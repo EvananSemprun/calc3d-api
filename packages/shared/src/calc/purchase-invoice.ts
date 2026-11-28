@@ -207,6 +207,85 @@ export interface InvoiceTotals {
    * excedente de una factura pagada de más ya lo cuenta `aFavor`.
    */
   comprometido: number;
+  /**
+   * El envío / otros cargos de la factura, ya CONTADO en `total` (no se suma
+   * otra vez). Viaja aparte solo para poder decirlo en pantalla.
+   */
+  cargoExtra: number;
+}
+
+// ----- Envío / otros cargos (fase 3, tarea 6, 2026-11-28) -----
+
+/**
+ * POR QUÉ NO SE PUEDE TOCAR EL ENVÍO de una factura con algo ya recibido, y qué
+ * hacer. Es el texto del 409 del servidor Y el del campo apagado del panel: con
+ * dos redacciones, una diría otra cosa el día que cambie la regla.
+ */
+export const MENSAJE_ENVIO_CON_ALGO_RECIBIDO =
+  'Ya recibiste mercadería de esta factura, así que el envío ya no se puede repartir: cambiaría el costo de lo que ya entró al inventario. Anótalo como un gasto aparte (en Gastos).';
+
+/** Lo que vale una línea NETA (sin el envío): `cantidad × precio`, sin negativos. */
+const valorNetoDeLinea = (l: { quantity: number; unitPrice: number }): Decimal =>
+  D(Math.max(l.quantity, 0)).times(Math.max(l.unitPrice, 0));
+
+/**
+ * EL ENVÍO (u otro cargo) REPARTIDO ENTRE LAS LÍNEAS, en proporción a su valor
+ * NETO. Devuelve cuánto le toca a cada línea, en el mismo orden.
+ *
+ * ⚠️ **Cada parte se redondea a 4 decimales y la suma cuadra con el cargo al
+ * centésimo de centavo**: el resto del redondeo va a la línea de MAYOR valor
+ * (a igualdad, la primera). Sin eso, $1 entre tres líneas iguales repartiría
+ * 0,9999 y la factura costaría un centésimo menos de lo que te cobraron.
+ *
+ * ⚠️ **Si todas las líneas valen 0, el cargo va entero a la primera.** El
+ * servidor no deja fijar un envío sobre una factura de $0 (no hay con qué
+ * repartirlo); esto es el respaldo para que el total nunca pierda plata.
+ */
+export function repartirCargo(valoresNetos: number[], cargo: number): number[] {
+  if (valoresNetos.length === 0) return [];
+  const total = D(cargo > 0 ? cargo : 0);
+  if (total.lte(0)) return valoresNetos.map(() => 0);
+
+  const valores = valoresNetos.map((v) => D(Math.max(v, 0)));
+  const suma = valores.reduce((s, v) => s.plus(v), D(0));
+  if (suma.lte(0)) return valoresNetos.map((_, i) => (i === 0 ? toMoney(total) : 0));
+
+  const partes = valores.map((v) => total.times(v).div(suma).toDecimalPlaces(4, Decimal.ROUND_HALF_UP));
+  let mayor = 0;
+  valores.forEach((v, i) => {
+    if (v.gt(valores[mayor])) mayor = i;
+  });
+  const resto = total.minus(partes.reduce((s, p) => s.plus(p), D(0)));
+  partes[mayor] = partes[mayor].plus(resto);
+  return partes.map((p) => p.toNumber());
+}
+
+/** La parte del envío por UNIDAD de una línea, a 4 decimales (para mostrarla). */
+export function cargoPorUnidad(cargoDeLinea: number, cantidadDeLinea: number): number {
+  if (cantidadDeLinea <= 0) return 0;
+  return toMoney(D(cargoDeLinea).div(cantidadDeLinea));
+}
+
+/**
+ * LO QUE CUESTA UNA RECEPCIÓN: sus unidades a su precio MÁS su parte del envío.
+ *
+ * ⚠️ **El envío va ENCIMA del precio de la entrega**, también cuando el precio
+ * lo informó quien recibe (te cobraron $11 en vez de $10): el envío es un
+ * costo más de traer esa mercadería, no parte del precio del proveedor. La
+ * parte de la línea no cambia, porque una factura con algo recibido ya no se
+ * corrige (sus líneas y su envío quedan quietos).
+ *
+ * Se calcula en Decimal y se redondea UNA vez a 4 decimales: es el monto del
+ * gasto, y de ahí salen el inventario y el precio del rollo o del paquete.
+ */
+export function montoDeRecepcion(
+  cantidad: number,
+  precio: number,
+  cargoDeLinea: number,
+  cantidadDeLinea: number,
+): number {
+  const envio = cantidadDeLinea > 0 ? D(cargoDeLinea).times(cantidad).div(cantidadDeLinea) : D(0);
+  return toMoney(D(cantidad).times(precio).plus(envio));
 }
 
 /** Lo recibido de una línea, acotado: ni negativo ni mayor que lo pedido. */
@@ -244,11 +323,22 @@ const dineroDeRecepciones = (l: InvoiceLineInput): { cubiertos: number; dinero: 
  * hay entrega) y lo recibido sin recepción registrada (toda la base anterior a
  * esto). Así un total viejo sigue dando el mismo número que daba ayer.
  */
-const dineroDeLinea = (l: InvoiceLineInput): Decimal => {
+/**
+ * Lo que valen unidades que NO cubre una recepción: al precio pedido MÁS su
+ * parte del envío. Las recepciones, en cambio, ya traen el envío adentro (es
+ * el monto de su gasto), así que no se les suma otra vez.
+ */
+const valorSinRecepcion = (l: InvoiceLineInput, unidades: number, cargoDeLinea: number): Decimal => {
+  const pedido = Math.max(l.quantity, 0);
+  const envio = pedido > 0 ? D(cargoDeLinea).times(unidades).div(pedido) : D(0);
+  return D(unidades).times(Math.max(l.unitPrice, 0)).plus(envio);
+};
+
+const dineroDeLinea = (l: InvoiceLineInput, cargoDeLinea = 0): Decimal => {
   const pedido = Math.max(l.quantity, 0);
   const { cubiertos, dinero } = dineroDeRecepciones(l);
 
-  return dinero.plus(D(pedido - cubiertos).times(Math.max(l.unitPrice, 0)));
+  return dinero.plus(valorSinRecepcion(l, pedido - cubiertos, cargoDeLinea));
 };
 
 /**
@@ -259,10 +349,10 @@ const dineroDeLinea = (l: InvoiceLineInput): Decimal => {
  * registrada, al precio PEDIDO. Lo que todavía no llegó no cuenta: no es
  * mercadería que se pueda deber, es un compromiso (ver `comprometido`).
  */
-const valorRecibidoDeLinea = (l: InvoiceLineInput): Decimal => {
+const valorRecibidoDeLinea = (l: InvoiceLineInput, cargoDeLinea = 0): Decimal => {
   const { cubiertos, dinero } = dineroDeRecepciones(l);
 
-  return dinero.plus(D(recibidoDe(l) - cubiertos).times(Math.max(l.unitPrice, 0)));
+  return dinero.plus(valorSinRecepcion(l, recibidoDe(l) - cubiertos, cargoDeLinea));
 };
 
 /**
@@ -282,15 +372,26 @@ export function invoiceTotals(
   lines: InvoiceLineInput[],
   payments: InvoicePaymentInput[],
   creditoTomado = 0,
+  /**
+   * EL ENVÍO / OTROS CARGOS de la factura, en USD (fase 3, 2026-11-28). Se
+   * reparte entre las líneas por su valor neto (`repartirCargo`) y entra al
+   * total, al saldo y —por las recepciones, que lo traen en su monto— a lo
+   * recibido. Por defecto 0: una factura sin envío da lo mismo que ayer.
+   */
+  cargoExtra = 0,
 ): InvoiceTotals {
-  const total = lines.reduce((s, l) => s.plus(dineroDeLinea(l)), D(0));
+  const cargos = repartirCargo(
+    lines.map((l) => valorNetoDeLinea(l).toNumber()),
+    cargoExtra,
+  );
+  const total = lines.reduce((s, l, i) => s.plus(dineroDeLinea(l, cargos[i])), D(0));
   const pagado = payments.reduce((s, p) => (p.voided ? s : s.plus(Math.max(p.amount, 0))), D(0));
 
   const diferencia = total.minus(pagado);
   const aFavor = Decimal.max(diferencia.negated(), 0);
   const pedido = lines.reduce((s, l) => s + Math.max(Math.trunc(l.quantity), 0), 0);
   const recibido = lines.reduce((s, l) => s + recibidoDe(l), 0);
-  const valorRecibido = lines.reduce((s, l) => s.plus(valorRecibidoDeLinea(l)), D(0));
+  const valorRecibido = lines.reduce((s, l, i) => s.plus(valorRecibidoDeLinea(l, cargos[i])), D(0));
 
   return {
     total: toCents(total),
@@ -305,6 +406,7 @@ export function invoiceTotals(
     deuda: toCents(Decimal.max(valorRecibido.minus(pagado), 0)),
     anticipo: toCents(Decimal.max(pagado.minus(valorRecibido), 0)),
     comprometido: toCents(Decimal.max(total.minus(Decimal.max(pagado, valorRecibido)), 0)),
+    cargoExtra: toCents(D(Math.max(cargoExtra, 0))),
   };
 }
 

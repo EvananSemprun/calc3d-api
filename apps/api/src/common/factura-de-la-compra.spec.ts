@@ -163,3 +163,29 @@ describe('facturaDeLaCompra · de dónde salió cada abono', () => {
     expect(facturaDeLaCompra(null)).toBeNull();
   });
 });
+
+
+describe('facturaDeLaCompra · el envío es parte de lo que se debe (fase 3)', () => {
+  it('una factura de $10 con $2 de envío y $5 abonados: total $12, faltan $7', () => {
+    // La línea pendiente vale lo pedido MÁS su parte del envío.
+    const f = facturaDeLaCompra({
+      id: 'f1',
+      extraCharges: 2,
+      lines: [{ quantity: 1, unitPrice: 10, received: 0, expenses: [] }],
+      payments: [abono(5)],
+    });
+
+    expect(f?.total).toBe(12);
+    expect(f?.saldo).toBe(7);
+  });
+
+  it('sin envío da lo de siempre', () => {
+    const f = facturaDeLaCompra({
+      id: 'f1',
+      lines: [{ quantity: 1, unitPrice: 10, received: 0, expenses: [] }],
+      payments: [abono(5)],
+    });
+
+    expect(f?.total).toBe(10);
+  });
+});

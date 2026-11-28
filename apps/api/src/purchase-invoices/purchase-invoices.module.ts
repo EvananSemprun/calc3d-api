@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Delete,
   Get,
@@ -17,6 +18,8 @@ import {
   creditoTomadoPorFactura,
   evaluarUsoDeSaldo,
   PurchaseInvoiceUpsertSchema,
+  PurchaseInvoiceCreateSchema,
+  PurchaseInvoiceExtraChargesSchema,
   PurchaseReceiveSchema,
   PurchaseVoidSchema,
   DIAS_PARA_ANULAR_SIN_CONFIRMAR,
@@ -29,12 +32,18 @@ import {
   AbonoRedondeaACeroError,
   type PurchaseInvoicePaymentDto,
   type PurchaseInvoiceUpsertDto,
+  type PurchaseInvoiceCreateDto,
+  type PurchaseInvoiceExtraChargesDto,
   type PurchaseReceiveDto,
   type PurchaseVoidDto,
   type FacturaConSaldoAFavor,
   type MotivoDeRechazo,
   paqueteDesdeCompraDeInsumo,
   precioDeLineaDeCompra,
+  repartirCargo,
+  montoDeRecepcion,
+  cargoPorUnidad,
+  MENSAJE_ENVIO_CON_ALGO_RECIBIDO,
 } from '@calc3d/shared';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
@@ -47,6 +56,36 @@ import { ExpensesModule } from '../expenses/expenses.module';
 import { ExpensesService } from '../expenses/expenses.service';
 
 const n = (x: unknown) => Number(x);
+
+/**
+ * LA PARTE DEL ENVÍO DE CADA LÍNEA, en el orden de las líneas. Una sola cuenta
+ * (`repartirCargo`, shared) para el total, la pantalla y la recepción: con dos,
+ * la factura y el gasto dirían cosas distintas sobre la misma mercadería.
+ */
+const cargosDeLineas = (
+  lineas: { quantity: number; unitPrice: unknown }[],
+  cargo: unknown,
+): number[] =>
+  repartirCargo(
+    lineas.map((l) => Math.max(l.quantity, 0) * Math.max(n(l.unitPrice), 0)),
+    cargo == null ? 0 : n(cargo),
+  );
+
+/** Las columnas del envío de una factura, como se guardan. Todo `null` = sin envío. */
+interface CargoGuardado {
+  extraCharges: number | null;
+  extraChargesForeign: number | null;
+  extraChargesRate: number | null;
+  extraChargesCurrencyCode: string | null;
+  extraChargesCurrencyLabel: string | null;
+}
+const SIN_CARGO: CargoGuardado = {
+  extraCharges: null,
+  extraChargesForeign: null,
+  extraChargesRate: null,
+  extraChargesCurrencyCode: null,
+  extraChargesCurrencyLabel: null,
+};
 
 /** Lo que se trae siempre: sin las líneas y los abonos no hay cuentas. */
 const incluir = {
@@ -120,7 +159,8 @@ export class PurchaseInvoicesService {
    * el día que alguien corrige una línea.
    */
   private serializar(f: FacturaCruda, creditoTomado = 0) {
-    const lines = f.lines.map((l) => ({
+    const cargos = cargosDeLineas(f.lines, f.extraCharges);
+    const lines = f.lines.map((l, i) => ({
       id: l.id,
       materialId: l.materialId,
       materialName: l.material?.name ?? null,
@@ -141,6 +181,12 @@ export class PurchaseInvoicesService {
       listPrice: l.listPrice == null ? null : n(l.listPrice),
       discountType: l.discountType ?? null,
       discountValue: l.discountValue == null ? null : n(l.discountValue),
+      /**
+       * LA PARTE DEL ENVÍO POR UNIDAD de esta línea (0 sin envío). Las
+       * recepciones ya la traen adentro de su precio: la pantalla la necesita
+       * para no confundir el envío con un precio distinto del proveedor.
+       */
+      cargoPorUnidad: cargoPorUnidad(cargos[i], l.quantity),
       /** Recarga o con carrete, como lo dijo el proveedor. */
       isRefill: l.isRefill,
       received: l.received,
@@ -202,6 +248,9 @@ export class PurchaseInvoicesService {
       })),
       payments.map((p) => ({ amount: p.amount, voided: p.voidedAt != null })),
       creditoTomado,
+      // ⚠️ El envío entra al total y al saldo. Lo recibido ya lo trae en el
+      // monto de cada recepción, así que no se cuenta dos veces.
+      f.extraCharges == null ? 0 : n(f.extraCharges),
     );
 
     return {
@@ -222,6 +271,15 @@ export class PurchaseInvoicesService {
        */
       createdAt: f.createdAt?.toISOString() ?? null,
       source: f.source,
+      /**
+       * EL ENVÍO / OTROS CARGOS, como se fijó: el USD (el que manda) y, si se
+       * pagó en otra moneda, lo pagado en ella y la tasa CONGELADA de ese día.
+       */
+      extraCharges: f.extraCharges == null ? null : n(f.extraCharges),
+      extraChargesForeign: f.extraChargesForeign == null ? null : n(f.extraChargesForeign),
+      extraChargesRate: f.extraChargesRate == null ? null : n(f.extraChargesRate),
+      extraChargesCurrencyCode: f.extraChargesCurrencyCode ?? null,
+      extraChargesCurrencyLabel: f.extraChargesCurrencyLabel ?? null,
       lines,
       payments,
       ...totals,
@@ -399,9 +457,12 @@ export class PurchaseInvoicesService {
     );
   }
 
-  async create(organizationId: string, dto: PurchaseInvoiceUpsertDto) {
+  async create(organizationId: string, dto: PurchaseInvoiceCreateDto) {
     await this.validarReferencias(organizationId, dto);
     await this.numeroDelProveedorLibre(organizationId, dto);
+    const cargo = await this.resolverCargo(organizationId, dto);
+    const lineas = this.datosDeLinea(dto);
+    this.exigirValorParaElCargo(lineas, cargo.extraCharges);
     const f = await this.prisma.purchaseInvoice.create({
       data: {
         organizationId,
@@ -411,7 +472,8 @@ export class PurchaseInvoicesService {
         supplierId: dto.supplierId || null,
         reference: dto.reference || null,
         notes: dto.notes || null,
-        lines: { create: this.datosDeLinea(dto) },
+        ...cargo,
+        lines: { create: lineas },
       },
       include: incluir,
     });
@@ -438,6 +500,10 @@ export class PurchaseInvoicesService {
     }
     await this.validarReferencias(organizationId, dto);
     await this.numeroDelProveedorLibre(organizationId, dto, id);
+    // ⚠️ El envío NO viaja al corregir (tiene su propia puerta), pero se sigue
+    // repartiendo sobre las líneas nuevas: si ya no valen nada, no hay con qué.
+    const lineas = this.datosDeLinea(dto);
+    this.exigirValorParaElCargo(lineas, actual.extraCharges == null ? null : n(actual.extraCharges));
 
     const f = await this.prisma.$transaction(async (tx) => {
       await tx.purchaseInvoiceLine.deleteMany({ where: { invoiceId: id } });
@@ -449,12 +515,93 @@ export class PurchaseInvoicesService {
           supplierId: dto.supplierId || null,
           reference: dto.reference || null,
           notes: dto.notes || null,
-          lines: { create: this.datosDeLinea(dto) },
+          lines: { create: lineas },
         },
         include: incluir,
       });
     });
     return this.serializar(f);
+  }
+
+  // ---------- envío / otros cargos ----------
+
+  /**
+   * FIJAR (o quitar) EL ENVÍO de una factura: `PUT /purchase-invoices/:id/extra-charges`.
+   *
+   * ⚠️ **Solo mientras NO se haya recibido nada** (decisión del dueño). El envío
+   * se reparte en el costo de cada recepción; si ya entró mercadería, repartirlo
+   * después obligaría a recalcular el costo de lo que ya está en el inventario
+   * (y en parte ya se usó). Por eso es un **409** que dice qué hacer: anotarlo
+   * como un gasto aparte. Vale también para QUITARLO: ese envío ya está adentro
+   * de lo que entró.
+   *
+   * Es la ÚNICA puerta para cambiarlo: corregir la factura no lo lleva. Así la
+   * regla vive en un solo lugar.
+   */
+  async fijarCargo(organizationId: string, id: string, dto: PurchaseInvoiceExtraChargesDto) {
+    const f = await this.mia(organizationId, id);
+    if (f.voidedAt) throw new BadRequestException('La factura está anulada');
+    if (f.lines.some((l) => l.received > 0)) {
+      // El MISMO texto con el que el panel apaga el campo (shared).
+      throw new ConflictException(MENSAJE_ENVIO_CON_ALGO_RECIBIDO);
+    }
+    const cargo = await this.resolverCargo(organizationId, dto);
+    this.exigirValorParaElCargo(f.lines, cargo.extraCharges);
+    await this.prisma.purchaseInvoice.update({ where: { id }, data: cargo });
+    return this.get(organizationId, id);
+  }
+
+  /**
+   * EL ENVÍO EN USD, calculado acá. Mismo criterio que `montoDelAbono`: con el
+   * par foráneo, el USD que mande el cliente se DESCARTA y sale de lo pagado ÷
+   * la tasa VIGENTE de ese nombre (la más nueva de esta organización). La tasa
+   * queda congelada: no se recalcula al leer. Un envío en 0 es «sin envío».
+   */
+  private async resolverCargo(
+    organizationId: string,
+    dto: PurchaseInvoiceExtraChargesDto,
+  ): Promise<CargoGuardado> {
+    if (dto.extraChargesCurrencyLabel == null || dto.extraChargesForeign == null) {
+      const usd = dto.extraCharges ?? 0;
+      return usd > 0 ? { ...SIN_CARGO, extraCharges: usd } : SIN_CARGO;
+    }
+    const tasa = await this.tasaVigente(organizationId, dto.extraChargesCurrencyLabel);
+    const rate = n(tasa.rate);
+    let usd: number;
+    try {
+      usd = usdDesdeMoneda(dto.extraChargesForeign, rate);
+    } catch (e) {
+      if (e instanceof AbonoRedondeaACeroError) {
+        throw new BadRequestException(
+          `El envío pagado en "${dto.extraChargesCurrencyLabel}" no llega ni a un centavo de dólar a esa tasa. Revisa el monto que escribiste.`,
+        );
+      }
+      throw e;
+    }
+    return {
+      extraCharges: usd,
+      extraChargesForeign: dto.extraChargesForeign,
+      extraChargesRate: rate,
+      extraChargesCurrencyCode: tasa.currencyCode,
+      extraChargesCurrencyLabel: tasa.label,
+    };
+  }
+
+  /**
+   * Un envío se reparte por lo que vale cada línea: sobre una factura que vale
+   * $0 no hay con qué repartirlo (400). Sin esto, el motor lo cargaría entero en
+   * la primera línea, que es un respaldo, no una regla.
+   */
+  private exigirValorParaElCargo(
+    lineas: { quantity: number; unitPrice: unknown }[],
+    cargo: number | null,
+  ) {
+    if (!cargo || cargo <= 0) return;
+    const valor = lineas.reduce((s, l) => s + Math.max(l.quantity, 0) * Math.max(n(l.unitPrice), 0), 0);
+    if (valor > 0) return;
+    throw new BadRequestException(
+      'La factura vale $0, así que el envío no tiene sobre qué repartirse. Pon el precio de las líneas o anota el envío como un gasto aparte.',
+    );
   }
 
   /**
@@ -603,15 +750,7 @@ export class PurchaseInvoicesService {
         amountForeign: null,
       };
     }
-    const tasa = await this.prisma.exchangeRate.findFirst({
-      where: { organizationId, label: dto.currencyLabel },
-      orderBy: { createdAt: 'desc' },
-    });
-    if (!tasa) {
-      throw new BadRequestException(
-        `No existe la tasa "${dto.currencyLabel}". Cárgala en Configuración → Moneda y vuelve a intentar.`,
-      );
-    }
+    const tasa = await this.tasaVigente(organizationId, dto.currencyLabel);
     const rate = n(tasa.rate);
     // ⚠️ La decisión ('no llega a un centavo') es del motor
     // (`AbonoRedondeaACeroError`), la misma para los abonos de pedido; acá solo
@@ -635,6 +774,24 @@ export class PurchaseInvoicesService {
       currencyLabel: tasa.label,
       amountForeign: dto.amountForeign,
     };
+  }
+
+  /**
+   * LA TASA VIGENTE de un nombre: la fila MÁS NUEVA de esa etiqueta, de ESTA
+   * organización (`ExchangeRate` es un historial). La usan el abono y el envío:
+   * con dos consultas, los dos podrían convertir con tasas distintas.
+   */
+  private async tasaVigente(organizationId: string, label: string) {
+    const tasa = await this.prisma.exchangeRate.findFirst({
+      where: { organizationId, label },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (!tasa) {
+      throw new BadRequestException(
+        `No existe la tasa "${label}". Cárgala en Configuración → Moneda y vuelve a intentar.`,
+      );
+    }
+    return tasa;
   }
 
   /**
@@ -747,7 +904,22 @@ export class PurchaseInvoicesService {
      * que habías acordado.
      */
     const precio = dto.unitPrice ?? n(linea.unitPrice);
-    const monto = Math.round(dto.quantity * precio * 10000) / 10000;
+    /**
+     * ⚠️ **EL ENVÍO VA EN EL MONTO DEL GASTO**: su parte (repartida por el valor
+     * neto de las líneas) sube el costo por unidad de lo que entra. Es el MISMO
+     * camino que el precio: de este monto salen el precio del rollo
+     * (`recalcularPrecioDelRollo`) y el paquete del insumo
+     * (`paqueteSigueALaUltimaCompra`), así que no hace falta otro.
+     *
+     * Va encima del precio de ESTA entrega, aunque sea uno informado: el envío
+     * es un costo de traerla, no parte del precio del proveedor. Las líneas y el
+     * envío ya no cambian (con algo recibido no se corrigen), así que la parte
+     * de la línea es la misma en todas sus recepciones.
+     */
+    const cargoDeLinea = cargosDeLineas(f.lines, f.extraCharges)[f.lines.indexOf(linea)] ?? 0;
+    const monto = montoDeRecepcion(dto.quantity, precio, cargoDeLinea, linea.quantity);
+    /** Lo que cuesta UNA unidad con su envío: con eso nace la ficha nueva. */
+    const costoUnitario = montoDeRecepcion(1, precio, cargoDeLinea, linea.quantity);
 
     // ⚠️ Una línea que pide algo nuevo y NO dice qué es no se adivina: adivinar
     // "filamento" es justo lo que dejaba un rollo llamado "Impresora A2". El
@@ -784,7 +956,7 @@ export class PurchaseInvoicesService {
             data: {
               organizationId,
               name: linea.nombreNuevo,
-              packagePrice: precio,
+              packagePrice: costoUnitario,
               unitsPerPackage: 1,
               scope: 'PER_ORDER',
             },
@@ -798,7 +970,7 @@ export class PurchaseInvoicesService {
           // el default y se corrigen desde el catálogo de impresoras.
           // Nace con lo que COSTÓ, no con lo que pediste.
           const nueva = await tx.printer.create({
-            data: { organizationId, name: linea.nombreNuevo, price: precio },
+            data: { organizationId, name: linea.nombreNuevo, price: costoUnitario },
           });
           impId = nueva.id;
           // ⚠️ Repuntar la línea no es cosmético: el gasto de abajo decide
@@ -811,7 +983,7 @@ export class PurchaseInvoicesService {
             data: {
               organizationId,
               name: linea.nombreNuevo,
-              rollPrice: precio,
+              rollPrice: costoUnitario,
               ...(dto.rollGrams ? { rollGrams: dto.rollGrams } : {}),
               /**
                * ⚠️ **La ficha nace CON SU TIPO, y eso no es cosmético.**
@@ -1042,7 +1214,7 @@ export class PurchaseInvoicesController {
   @Post()
   create(
     @CurrentUser() user: AuthUser,
-    @Body(new ZodValidationPipe(PurchaseInvoiceUpsertSchema)) dto: PurchaseInvoiceUpsertDto,
+    @Body(new ZodValidationPipe(PurchaseInvoiceCreateSchema)) dto: PurchaseInvoiceCreateDto,
   ) {
     return this.service.create(user.organizationId, dto);
   }
@@ -1054,6 +1226,19 @@ export class PurchaseInvoicesController {
     @Body(new ZodValidationPipe(PurchaseInvoiceUpsertSchema)) dto: PurchaseInvoiceUpsertDto,
   ) {
     return this.service.update(user.organizationId, id, dto);
+  }
+
+  /**
+   * El envío / otros cargos. Su propia puerta: corregir la factura no lo lleva,
+   * y acá vive la regla «nada recibido todavía» (409).
+   */
+  @Put(':id/extra-charges')
+  fijarCargo(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(PurchaseInvoiceExtraChargesSchema)) dto: PurchaseInvoiceExtraChargesDto,
+  ) {
+    return this.service.fijarCargo(user.organizationId, id, dto);
   }
 
   /** Anular es POST y pide motivo: no es un DELETE, la factura sigue existiendo. */

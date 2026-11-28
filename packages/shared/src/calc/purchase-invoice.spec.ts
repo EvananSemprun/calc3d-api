@@ -100,6 +100,7 @@ describe('invoiceTotals', () => {
       deuda: 0,
       anticipo: 0,
       comprometido: 0,
+      cargoExtra: 0,
     });
   });
 });

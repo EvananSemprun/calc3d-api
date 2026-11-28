@@ -32,6 +32,7 @@ import {
  * Compras dirían cosas distintas de la misma factura.
  */
 const totalesDeFactura = (factura: {
+  extraCharges?: unknown;
   lines: (LineaParaReparto & {
     received: number;
     expenses: { quantity: number | null; amount: unknown }[];
@@ -49,6 +50,10 @@ const totalesDeFactura = (factura: {
       })),
     })),
     factura.payments.map((p) => ({ amount: n(p.amount), voided: p.voidedAt != null })),
+    0,
+    // ⚠️ El envío de la factura: sin él, una factura de $10 + $2 pagada con $12
+    // diría que $2 son anticipo de mercadería que ya llegó entera.
+    factura.extraCharges == null ? 0 : n(factura.extraCharges),
   );
 
 /**
@@ -116,6 +121,8 @@ export async function cargarDatosDeCaja(prisma: PrismaService, organizationId: s
           invoice: {
             select: {
               code: true,
+              // El envío entra al total y, por eso, a cuánto de lo pagado es anticipo.
+              extraCharges: true,
               supplier: { select: { name: true } },
               lines: {
                 select: {

@@ -1259,6 +1259,61 @@ export const PurchaseInvoiceUpsertSchema = z.object({
 });
 export type PurchaseInvoiceUpsertDto = z.infer<typeof PurchaseInvoiceUpsertSchema>;
 
+/** El par foráneo del envío va COMPLETO: una moneda sin monto (o al revés) no se puede convertir. */
+const parDeMonedaDelEnvio = (
+  v: { extraChargesCurrencyLabel?: string | null; extraChargesForeign?: number | null },
+  ctx: z.RefinementCtx,
+) => {
+  const conMoneda = v.extraChargesCurrencyLabel != null;
+  if (conMoneda !== (v.extraChargesForeign != null)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: [conMoneda ? 'extraChargesForeign' : 'extraChargesCurrencyLabel'],
+      message: 'Para el envío en otra moneda hacen falta la moneda y lo pagado en ella',
+    });
+  }
+};
+
+/**
+ * ENVÍO / OTROS CARGOS DE LA FACTURA (fase 3, tarea 6, 2026-11-28): en USD, o
+ * en otra moneda con el NOMBRE de su tasa, igual que un abono.
+ *
+ * ⚠️ **La tasa NO viaja** (el schema la descarta) **y el USD que llegue con el
+ * par foráneo se DESCARTA**: los resuelve el servidor con la tasa vigente de
+ * ese nombre (`usdDesdeMoneda`). Si viajaran, quien tenga el token elegiría
+ * cuánto vale el envío y, con él, el costo de todo lo que entra.
+ *
+ * Sin ningún campo (o con `extraCharges` en 0) = la factura no tiene envío.
+ * El servidor lo reparte entre las líneas por su valor neto al RECIBIR, así
+ * que **solo se puede fijar mientras no se recibió nada** (409 si no).
+ */
+export const PurchaseInvoiceExtraChargesSchema = z
+  .object({
+    extraCharges: z.number().min(0, 'El envío no puede ser negativo').optional().nullable(),
+    extraChargesCurrencyLabel: z.string().trim().min(1).optional().nullable(),
+    extraChargesForeign: z
+      .number()
+      .positive('Lo pagado de envío en esa moneda tiene que ser mayor que cero')
+      .optional()
+      .nullable(),
+  })
+  .superRefine(parDeMonedaDelEnvio);
+export type PurchaseInvoiceExtraChargesDto = z.infer<typeof PurchaseInvoiceExtraChargesSchema>;
+
+/**
+ * CARGAR una factura: lo de siempre MÁS su envío.
+ *
+ * ⚠️ **Corregir (`PurchaseInvoiceUpsertSchema`) NO lleva el envío**: lo
+ * descarta. El envío se cambia por su propia puerta
+ * (`PUT /purchase-invoices/:id/extra-charges`), que es la única que aplica la
+ * regla «nada recibido todavía». Con dos puertas para el mismo dato habría que
+ * cuidar la regla en las dos.
+ */
+export const PurchaseInvoiceCreateSchema = PurchaseInvoiceUpsertSchema.merge(
+  PurchaseInvoiceExtraChargesSchema.innerType(),
+).superRefine(parDeMonedaDelEnvio);
+export type PurchaseInvoiceCreateDto = z.infer<typeof PurchaseInvoiceCreateSchema>;
+
 /**
  * Un abono. **Esto es lo que mueve la caja** — salvo uno: ver
  * `tomadoDeFacturaId`.

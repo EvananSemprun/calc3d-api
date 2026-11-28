@@ -150,3 +150,80 @@ describe('el invariante de cierre: Gastos recibidos + Anticipos − Deuda = sali
     expect(85 + 40 + 15 - 0 - 6).toBe(134);
   });
 });
+
+
+/**
+ * EL ENVÍO EN EL INVARIANTE (fase 3, tarea 6, 2026-11-28).
+ *
+ * Cómo entra, decidido y fijado acá: el envío es parte del COSTO de lo
+ * recibido. Cada recepción lo lleva en el monto de su gasto (su parte, por el
+ * valor neto de la línea), así que entra en «Gastos recibidos» a medida que
+ * llega la mercadería; lo que todavía no llegó lleva el suyo en el total y,
+ * con él, en el compromiso. Lo pagado de más sobre eso sigue siendo anticipo,
+ * y la deuda es lo recibido (con envío) que no se pagó. La fórmula no cambia:
+ * cambia qué vale lo recibido.
+ */
+describe('el invariante con ENVÍO: el envío viaja dentro de lo recibido', () => {
+  // 2 × $3 (filamento) + 1 × $4 (insumo) = $10, más $2 de envío: A lleva 1,20 y B 0,80.
+  const lineasCon = (recibidoA: number, recibidoB: number) => [
+    {
+      materialId: 'mat',
+      quantity: 2,
+      unitPrice: 3,
+      received: recibidoA,
+      recepciones: recibidoA ? [{ quantity: recibidoA, unitPrice: 3.6 }] : [],
+    },
+    {
+      componentId: 'ins',
+      quantity: 1,
+      unitPrice: 4,
+      received: recibidoB,
+      recepciones: recibidoB ? [{ quantity: recibidoB, unitPrice: 4.8 }] : [],
+    },
+  ];
+  const totales = (lineas: ReturnType<typeof lineasCon>, pagado: number[]) =>
+    invoiceTotals(lineas, pagado.map((amount) => ({ amount })), 0, 2);
+  const caja = (lineas: ReturnType<typeof lineasCon>, pagado: number[]): CashLedger => {
+    const t = totales(lineas, pagado);
+    return {
+      sales: [],
+      orderPayments: [],
+      expenses: [],
+      purchasePayments: pagado.map((amount, j) => ({
+        id: `a${j}`,
+        date: '2026-11-28',
+        amount,
+        payer: null,
+        refundable: true,
+        reparto: repartoDeAbono(lineas, { pagado: t.pagado, anticipo: t.anticipo }),
+        fromCredit: false,
+      })),
+      loanPayments: [],
+      movements: [],
+    };
+  };
+
+  it('recibida entera y pagada $12: 12 recibido (con envío) + 0 − 0 = 12 salidos de Caja', () => {
+    const l = lineasCon(2, 1);
+    const t = totales(l, [12]);
+    expect([t.total, t.valorRecibido, t.anticipo, t.deuda]).toEqual([12, 12, 0, 0]);
+    expect(t.valorRecibido + t.anticipo - t.deuda).toBe(12);
+    expect(salidoPorCompras(caja(l, [12]))).toBe(12);
+  });
+
+  it('a medio recibir y pagada entera: 3,60 recibido + 8,40 de anticipo = 12', () => {
+    const l = lineasCon(1, 0);
+    const t = totales(l, [12]);
+    expect([t.valorRecibido, t.anticipo, t.deuda, t.comprometido]).toEqual([3.6, 8.4, 0, 0]);
+    expect(salidoPorCompras(caja(l, [12]))).toBe(12);
+    expect(t.valorRecibido + t.anticipo - t.deuda).toBe(12);
+  });
+
+  it('recibida entera y pagada $10: la deuda son los $2 del envío', () => {
+    const l = lineasCon(2, 1);
+    const t = totales(l, [10]);
+    expect([t.valorRecibido, t.anticipo, t.deuda]).toEqual([12, 0, 2]);
+    expect(t.valorRecibido + t.anticipo - t.deuda).toBe(10);
+    expect(salidoPorCompras(caja(l, [10]))).toBe(10);
+  });
+});

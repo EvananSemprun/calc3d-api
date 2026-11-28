@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import {
   PurchaseInvoiceLineSchema,
   PurchaseInvoiceUpsertSchema,
@@ -2993,5 +2993,250 @@ describe('PurchaseInvoicesService — descuento por línea', () => {
 
     expect(f.lines[0]).toMatchObject({ unitPrice: 20, listPrice: 25, discountType: 'PERCENT', discountValue: 20 });
     expect(f.total).toBe(20);
+  });
+});
+
+/**
+ * ENVÍO / OTROS CARGOS (fase 3, tarea 6, 2026-11-28). El número del dueño: una
+ * factura de $10 con $2 de envío cuesta $12, y el costo por unidad de cada ítem
+ * sube 20 %. Se reparte entre las líneas por su valor neto y entra al costo por
+ * el MISMO camino que el precio: el monto del gasto que nace al recibir (de
+ * ahí salen el precio del rollo y el paquete del insumo).
+ */
+describe('PurchaseInvoicesService — envío / otros cargos', () => {
+  // A: 2 × $3 (vale 6) y B: 1 × $4 (vale 4). Con $2 de envío: A lleva 1,20 y B 0,80.
+  const DIEZ = [
+    linea({ id: 'lA', quantity: 2, unitPrice: 3 }),
+    linea({ id: 'lB', quantity: 1, unitPrice: 4 }),
+  ];
+  const conEnvio = (over: Record<string, unknown> = {}, lineas = DIEZ) =>
+    makePrisma({ ...FACTURA_VACIA, extraCharges: 2, lines: lineas, ...over });
+  const datosDelUpdate = (p: ReturnType<typeof makePrisma>) =>
+    (p.purchaseInvoice.update.mock.calls[0] as unknown as [{ data: any }])[0].data;
+
+  it('cargar una factura de $10 con $2 de envío: se guarda el envío y el total es $12', async () => {
+    const p = makePrisma();
+    const f = await servicio(p).create(ORG, {
+      date: '2026-11-28',
+      extraCharges: 2,
+      lines: [
+        { materialId: 'mat-mio', quantity: 2, unitPrice: 3 },
+        { materialId: 'mat-mio', quantity: 1, unitPrice: 4 },
+      ],
+    } as never);
+
+    expect(p.purchaseInvoice.create.mock.calls[0][0].data).toMatchObject({
+      extraCharges: 2,
+      extraChargesForeign: null,
+      extraChargesRate: null,
+    });
+    expect(f.total).toBe(12);
+    expect(f.extraCharges).toBe(2);
+  });
+
+  it('la factura que lee la pantalla trae el total con el envío y la parte por unidad de cada línea', async () => {
+    const f = await servicio(conEnvio()).get(ORG, 'f1');
+
+    expect(f.total).toBe(12);
+    expect(f.saldo).toBe(12);
+    expect(f.lines.map((l) => l.cargoPorUnidad)).toEqual([0.6, 0.8]);
+  });
+
+  it('sin envío, la factura da lo mismo que ayer', async () => {
+    const f = await servicio(makePrisma({ ...FACTURA_VACIA, lines: DIEZ })).get(ORG, 'f1');
+
+    expect(f.total).toBe(10);
+    expect(f.extraCharges).toBeNull();
+    expect(f.lines.map((l) => l.cargoPorUnidad)).toEqual([0, 0]);
+  });
+
+  it('recibir: el costo por unidad de CADA ítem sube 20 % ($3 → $3,60 y $4 → $4,80)', async () => {
+    const p = conEnvio();
+    const s = servicio(p);
+
+    await s.receive(ORG, 'f1', 'lA', { quantity: 2 } as never);
+    await s.receive(ORG, 'f1', 'lB', { quantity: 1 } as never);
+
+    const [a, b] = p.expense.create.mock.calls.map((c: any) => c[0].data);
+    expect(a.amount).toBe(7.2); // 2 × 3,60
+    expect(b.amount).toBe(4.8);
+    expect(a.amount / a.quantity).toBeCloseTo(3.6, 10);
+  });
+
+  it('una recepción PARCIAL lleva solo su parte del envío: 1 de 2 → $3,60', async () => {
+    const p = conEnvio();
+    await servicio(p).receive(ORG, 'f1', 'lA', { quantity: 1 } as never);
+
+    expect(p.expense.create.mock.calls[0][0].data.amount).toBe(3.6);
+  });
+
+  it('a precio INFORMADO el envío va encima del precio del proveedor: $3,50 + 0,60 = $4,10', async () => {
+    const p = conEnvio();
+    await servicio(p).receive(ORG, 'f1', 'lA', { quantity: 1, unitPrice: 3.5 } as never);
+
+    expect(p.expense.create.mock.calls[0][0].data.amount).toBe(4.1);
+  });
+
+  it('el insumo que ya existe toma el costo CON envío por su camino de siempre (paquete de 100)', async () => {
+    // 100 argollas a $0,0986 con $1,972 de envío (20 %): la unidad sale 0,11832.
+    const p = makePrisma({
+      ...FACTURA_VACIA,
+      extraCharges: 1.972,
+      lines: [
+        linea({
+          materialId: null,
+          material: null,
+          componentId: 'ins-mio',
+          component: { id: 'ins-mio', name: 'Argolla llavero' },
+          quantity: 100,
+          unitPrice: 0.0986,
+        }),
+      ],
+    });
+
+    await servicio(p).receive(ORG, 'f1', 'l1', { quantity: 100, date: '2026-11-28' } as never);
+
+    expect(p.expense.create.mock.calls[0][0].data.amount).toBe(11.832);
+    expect(p.component.updateMany.mock.calls.map((c: any) => c[0].data)).toEqual([{ packagePrice: 11.832 }]);
+  });
+
+  it('el filamento nuevo nace con el precio CON envío', async () => {
+    const p = makePrisma({
+      ...FACTURA_VACIA,
+      extraCharges: 5,
+      lines: [
+        linea({
+          materialId: null,
+          material: null,
+          nombreNuevo: 'PLA Verde',
+          nuevoTipo: 'MATERIAL',
+          nuevoTipoFilamento: 'PLA',
+          quantity: 1,
+          unitPrice: 25,
+        }),
+      ],
+    });
+
+    await servicio(p).receive(ORG, 'f1', 'l1', { quantity: 1 } as never);
+
+    expect(p.material.create.mock.calls[0][0].data.rollPrice).toBe(30);
+    expect(p.expense.create.mock.calls[0][0].data.amount).toBe(30);
+  });
+
+  describe('fijar el envío (PUT /purchase-invoices/:id/extra-charges)', () => {
+    it('sin nada recibido se fija, en USD', async () => {
+      const p = makePrisma({ ...FACTURA_VACIA, lines: DIEZ });
+      await servicio(p).fijarCargo(ORG, 'f1', { extraCharges: 2 });
+
+      expect(datosDelUpdate(p)).toEqual({
+        extraCharges: 2,
+        extraChargesForeign: null,
+        extraChargesRate: null,
+        extraChargesCurrencyCode: null,
+        extraChargesCurrencyLabel: null,
+      });
+    });
+
+    it('en Bs: la tasa la resuelve el servidor (la VIGENTE, 250) y el USD del cliente se DESCARTA', async () => {
+      const p = makePrisma({ ...FACTURA_VACIA, lines: DIEZ });
+      await servicio(p).fijarCargo(ORG, 'f1', {
+        extraCharges: 99,
+        extraChargesCurrencyLabel: 'Binance / USDT',
+        extraChargesForeign: 500,
+      });
+
+      expect(datosDelUpdate(p)).toEqual({
+        extraCharges: 2, // 500 ÷ 250, no los 99 del cuerpo
+        extraChargesForeign: 500,
+        extraChargesRate: 250,
+        extraChargesCurrencyCode: 'VES',
+        extraChargesCurrencyLabel: 'Binance / USDT',
+      });
+    });
+
+    it('al cargar la factura también: Bs con tasa, y el USD del cuerpo no cuenta', async () => {
+      const p = makePrisma();
+      const f = await servicio(p).create(ORG, {
+        date: '2026-11-28',
+        extraCharges: 99,
+        extraChargesCurrencyLabel: 'Binance / USDT',
+        extraChargesForeign: 500,
+        lines: [{ materialId: 'mat-mio', quantity: 1, unitPrice: 10 }],
+      } as never);
+
+      expect(p.purchaseInvoice.create.mock.calls[0][0].data).toMatchObject({
+        extraCharges: 2,
+        extraChargesRate: 250,
+      });
+      expect(f.total).toBe(12);
+    });
+
+    it('una tasa de OTRA organización no existe para esta → 400 que manda a Moneda', async () => {
+      const p = makePrisma({ ...FACTURA_VACIA, lines: DIEZ });
+      await expect(
+        servicio(p).fijarCargo(ORG, 'f1', { extraChargesCurrencyLabel: 'Solo de otra', extraChargesForeign: 500 }),
+      ).rejects.toThrow(/Configuración → Moneda/);
+      expect(p.purchaseInvoice.update).not.toHaveBeenCalled();
+    });
+
+    it('un envío en Bs que no llega a un centavo → 400, no un envío de $0', async () => {
+      const p = makePrisma({ ...FACTURA_VACIA, lines: DIEZ });
+      await expect(
+        servicio(p).fijarCargo(ORG, 'f1', { extraChargesCurrencyLabel: 'Binance / USDT', extraChargesForeign: 0.001 }),
+      ).rejects.toThrow(/ni a un centavo/);
+    });
+
+    it('⚠️ con ALGO YA RECIBIDO → 409 que manda a anotarlo como gasto aparte, y no escribe', async () => {
+      const p = makePrisma({ ...FACTURA_VACIA, lines: [DIEZ[0], { ...DIEZ[1], received: 1 }] });
+
+      await expect(servicio(p).fijarCargo(ORG, 'f1', { extraCharges: 2 })).rejects.toBeInstanceOf(ConflictException);
+      await expect(servicio(p).fijarCargo(ORG, 'f1', { extraCharges: 2 })).rejects.toThrow(/gasto aparte/);
+      expect(p.purchaseInvoice.update).not.toHaveBeenCalled();
+    });
+
+    it('también para QUITARLO: con algo recibido el envío ya está repartido en lo que entró', async () => {
+      const p = makePrisma({ ...FACTURA_VACIA, extraCharges: 2, lines: [{ ...DIEZ[0], received: 2 }, DIEZ[1]] });
+
+      await expect(servicio(p).fijarCargo(ORG, 'f1', {})).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it('sin nada (o en 0) se quita el envío', async () => {
+      const p = makePrisma({ ...FACTURA_VACIA, extraCharges: 2, lines: DIEZ });
+      await servicio(p).fijarCargo(ORG, 'f1', { extraCharges: 0 });
+
+      expect(datosDelUpdate(p).extraCharges).toBeNull();
+    });
+
+    it('una factura anulada no cambia su envío → 400', async () => {
+      const p = makePrisma({ ...FACTURA_VACIA, voidedAt: new Date(), lines: DIEZ });
+      await expect(servicio(p).fijarCargo(ORG, 'f1', { extraCharges: 2 })).rejects.toThrow(/anulada/);
+    });
+
+    it('la factura de OTRA organización → 404', async () => {
+      const p = makePrisma({ ...FACTURA_VACIA, organizationId: OTRA, lines: DIEZ });
+      await expect(servicio(p).fijarCargo(ORG, 'f1', { extraCharges: 2 })).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('un envío sobre una factura que vale $0 → 400: no hay con qué repartirlo', async () => {
+      const p = makePrisma({ ...FACTURA_VACIA, lines: [linea({ quantity: 1, unitPrice: 0 })] });
+      await expect(servicio(p).fijarCargo(ORG, 'f1', { extraCharges: 2 })).rejects.toThrow(/vale \$0/);
+    });
+  });
+
+  it('corregir la factura NO toca su envío (tiene su propia puerta)', async () => {
+    const p = conEnvio();
+    await servicio(p).update(ORG, 'f1', ALTA as never);
+
+    expect(datosDelUpdate(p)).not.toHaveProperty('extraCharges');
+  });
+
+  it('pero si con las líneas nuevas la factura vale $0 y tiene envío → 400', async () => {
+    const p = conEnvio();
+    await expect(
+      servicio(p).update(ORG, 'f1', {
+        date: '2026-11-28',
+        lines: [{ materialId: 'mat-mio', quantity: 1, unitPrice: 0 }],
+      } as never),
+    ).rejects.toThrow(/vale \$0/);
   });
 });

@@ -72,3 +72,50 @@ describe.each(['create', 'update'])('%s — el descuento por línea, en el pipe 
     expect(dto.lines[0]).toMatchObject({ listPrice: 25, discountType: 'AMOUNT', discountValue: 5 });
   });
 });
+
+
+describe('PUT /purchase-invoices/:id/extra-charges — el envío, en el pipe real', () => {
+  it('un envío NEGATIVO → 400', () => {
+    expect(rechazo(() => pipeDe('fijarCargo').transform({ extraCharges: -2 }))).toMatch(
+      /envío no puede ser negativo/i,
+    );
+  });
+
+  it('la moneda sin lo pagado en ella → 400', () => {
+    expect(
+      rechazo(() => pipeDe('fijarCargo').transform({ extraChargesCurrencyLabel: 'Binance / USDT' })),
+    ).toMatch(/hacen falta la moneda y lo pagado/i);
+  });
+
+  it('⚠️ la TASA no viaja: la que mande el cliente no llega al servicio', () => {
+    const dto = pipeDe('fijarCargo').transform({
+      extraChargesCurrencyLabel: 'Binance / USDT',
+      extraChargesForeign: 500,
+      extraChargesRate: 1,
+    });
+    expect(dto).toEqual({ extraChargesCurrencyLabel: 'Binance / USDT', extraChargesForeign: 500 });
+  });
+
+  it('hermano: $2 en USD pasa', () => {
+    expect(pipeDe('fijarCargo').transform({ extraCharges: 2 })).toEqual({ extraCharges: 2 });
+  });
+});
+
+describe('el envío al cargar y al corregir la factura', () => {
+  const factura = { date: '2026-11-28', lines: [{ materialId: 'mat', quantity: 1, unitPrice: 10 }] };
+
+  it('al CARGAR viaja', () => {
+    expect(pipeDe('create').transform({ ...factura, extraCharges: 2 }).extraCharges).toBe(2);
+  });
+
+  it('al cargar, un envío negativo → 400', () => {
+    expect(rechazo(() => pipeDe('create').transform({ ...factura, extraCharges: -1 }))).toMatch(
+      /envío no puede ser negativo/i,
+    );
+  });
+
+  it('al CORREGIR no llega al servicio: el envío tiene su propia puerta (la del 409)', () => {
+    const dto = pipeDe('update').transform({ ...factura, extraCharges: 2 });
+    expect(dto).not.toHaveProperty('extraCharges');
+  });
+});

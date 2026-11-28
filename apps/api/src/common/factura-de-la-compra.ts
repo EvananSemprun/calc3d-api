@@ -30,6 +30,8 @@ import {
  */
 export interface FacturaCruda {
   id: string;
+  /** El envío / otros cargos (USD, `Decimal` de Prisma). `null` o ausente = sin envío. */
+  extraCharges?: unknown;
   lines: {
     quantity: number;
     /** `Decimal` de Prisma. */
@@ -80,6 +82,7 @@ export const INCLUIR_FACTURA = {
     invoice: {
       select: {
         id: true,
+        extraCharges: true,
         lines: {
           select: {
             quantity: true,
@@ -120,6 +123,10 @@ export function facturaDeLaCompra(f: FacturaCruda | null | undefined): FilamentP
       })),
     })),
     f.payments.map((p) => ({ amount: Number(p.amount), voided: p.voidedAt != null })),
+    0,
+    // El envío es parte de lo que se debe: sin él, el saldo de la factura
+    // saldría $2 más corto que en Compras.
+    f.extraCharges == null ? 0 : Number(f.extraCharges),
   );
 
   // ⚠️ **Los anulados quedan fuera acá también**, con el MISMO criterio que
