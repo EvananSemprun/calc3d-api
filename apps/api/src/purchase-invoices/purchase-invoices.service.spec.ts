@@ -4,6 +4,7 @@ import {
   PurchaseInvoiceUpsertSchema,
   businessCash,
   purchaseCostPerRoll,
+  MENSAJE_ENVIO_CON_ALGO_RECIBIDO,
   type CashLedger,
 } from '@calc3d/shared';
 import { PurchaseInvoicesService } from './purchase-invoices.module';
@@ -171,8 +172,32 @@ function makePrisma(
         }),
       ),
       update: jest.fn(() => Promise.resolve(FACTURA_VACIA)),
+      /**
+       * La escritura CONDICIONAL del envío: respeta el `where` como la base,
+       * incluido «ninguna línea con algo recibido» (`lines: { none: … }`), y
+       * escribe de verdad. Así la carrera fijar-vs-recibir se mide sobre el
+       * estado que deja el servicio y no sobre qué método llamó.
+       */
+      updateMany: jest.fn(({ where, data }: { where: Record<string, any>; data: Record<string, unknown> }) => {
+        const { lines: filtroDeLineas, ...resto } = where;
+        const minimo = filtroDeLineas?.none?.received?.gt;
+        const filas = todas.filter(
+          (f) =>
+            coincide(f, resto) &&
+            (minimo === undefined ||
+              !((f.lines ?? []) as Record<string, any>[]).some((l) => l.received > minimo)),
+        );
+        filas.forEach((f) => Object.assign(f, data));
+        return Promise.resolve({ count: filas.length });
+      }),
       delete: jest.fn(() => Promise.resolve({})),
     },
+    /**
+     * El candado de la fila (`SELECT … FOR UPDATE`). El mock no puede bloquear
+     * de verdad: lo que se prueba es que el servicio lo pida y que, DESPUÉS,
+     * lea otra vez lo que va a usar.
+     */
+    $queryRaw: jest.fn(() => Promise.resolve([])) as jest.Mock,
     purchaseInvoiceLine: { deleteMany: jest.fn(), update: jest.fn() },
     material: {
       ...tabla(FILAS.material),
@@ -3124,11 +3149,14 @@ describe('PurchaseInvoicesService — envío / otros cargos', () => {
   });
 
   describe('fijar el envío (PUT /purchase-invoices/:id/extra-charges)', () => {
+    // El envío se escribe con la escritura CONDICIONAL (ver «a la vez», abajo).
+    const datosDelCargo = (p: ReturnType<typeof makePrisma>) =>
+      (p.purchaseInvoice.updateMany.mock.calls[0] as unknown as [{ data: any }])[0].data;
     it('sin nada recibido se fija, en USD', async () => {
       const p = makePrisma({ ...FACTURA_VACIA, lines: DIEZ });
       await servicio(p).fijarCargo(ORG, 'f1', { extraCharges: 2 });
 
-      expect(datosDelUpdate(p)).toEqual({
+      expect(datosDelCargo(p)).toEqual({
         extraCharges: 2,
         extraChargesForeign: null,
         extraChargesRate: null,
@@ -3145,7 +3173,7 @@ describe('PurchaseInvoicesService — envío / otros cargos', () => {
         extraChargesForeign: 500,
       });
 
-      expect(datosDelUpdate(p)).toEqual({
+      expect(datosDelCargo(p)).toEqual({
         extraCharges: 2, // 500 ÷ 250, no los 99 del cuerpo
         extraChargesForeign: 500,
         extraChargesRate: 250,
@@ -3176,7 +3204,7 @@ describe('PurchaseInvoicesService — envío / otros cargos', () => {
       await expect(
         servicio(p).fijarCargo(ORG, 'f1', { extraChargesCurrencyLabel: 'Solo de otra', extraChargesForeign: 500 }),
       ).rejects.toThrow(/Configuración → Moneda/);
-      expect(p.purchaseInvoice.update).not.toHaveBeenCalled();
+      expect(p.purchaseInvoice.updateMany).not.toHaveBeenCalled();
     });
 
     it('un envío en Bs que no llega a un centavo → 400, no un envío de $0', async () => {
@@ -3191,7 +3219,7 @@ describe('PurchaseInvoicesService — envío / otros cargos', () => {
 
       await expect(servicio(p).fijarCargo(ORG, 'f1', { extraCharges: 2 })).rejects.toBeInstanceOf(ConflictException);
       await expect(servicio(p).fijarCargo(ORG, 'f1', { extraCharges: 2 })).rejects.toThrow(/gasto aparte/);
-      expect(p.purchaseInvoice.update).not.toHaveBeenCalled();
+      expect(p.purchaseInvoice.updateMany).not.toHaveBeenCalled();
     });
 
     it('también para QUITARLO: con algo recibido el envío ya está repartido en lo que entró', async () => {
@@ -3204,7 +3232,7 @@ describe('PurchaseInvoicesService — envío / otros cargos', () => {
       const p = makePrisma({ ...FACTURA_VACIA, extraCharges: 2, lines: DIEZ });
       await servicio(p).fijarCargo(ORG, 'f1', { extraCharges: 0 });
 
-      expect(datosDelUpdate(p).extraCharges).toBeNull();
+      expect(datosDelCargo(p).extraCharges).toBeNull();
     });
 
     it('una factura anulada no cambia su envío → 400', async () => {
@@ -3239,4 +3267,90 @@ describe('PurchaseInvoicesService — envío / otros cargos', () => {
       } as never),
     ).rejects.toThrow(/vale \$0/);
   });
+});
+
+/**
+ * LA CARRERA ENTRE FIJAR EL ENVÍO Y RECIBIR (revisión de la fase 3, 2026-11-28).
+ *
+ * La regla «el envío solo se fija con nada recibido» no puede vivir en una
+ * lectura previa: entre leer y escribir, otra petición puede recibir (o fijar el
+ * envío). Cada test congela la PRIMERA lectura del servicio y hace que «la otra
+ * petición» termine justo después, como pasaría con dos pestañas abiertas.
+ */
+describe('PurchaseInvoicesService — fijar el envío y recibir a la vez', () => {
+  const lineas = () => [
+    linea({ id: 'lA', quantity: 2, unitPrice: 3 }),
+    linea({ id: 'lB', quantity: 1, unitPrice: 4 }),
+  ];
+
+  /** La primera lectura devuelve una FOTO y, recién después, pasa `laOtra`. */
+  const intercalar = (p: ReturnType<typeof makePrisma>, laOtra: () => void) => {
+    const real = p.purchaseInvoice.findFirst.getMockImplementation()!;
+    p.purchaseInvoice.findFirst.mockImplementationOnce(async (args: Consulta) => {
+      const foto = structuredClone(await real(args));
+      laOtra();
+      return foto;
+    });
+  };
+
+  it('⚠️ fijar el envío cuando OTRA petición recibió después de la lectura → 409, y no escribe', async () => {
+    const factura = { ...FACTURA_VACIA, lines: lineas() };
+    const p = makePrisma(factura);
+    intercalar(p, () => {
+      (factura.lines[1] as Record<string, unknown>).received = 1;
+    });
+
+    await expect(servicio(p).fijarCargo(ORG, 'f1', { extraCharges: 2 })).rejects.toThrow(
+      new ConflictException(MENSAJE_ENVIO_CON_ALGO_RECIBIDO),
+    );
+    expect((factura as Record<string, unknown>).extraCharges ?? null).toBeNull();
+    expect(p.purchaseInvoice.update).not.toHaveBeenCalled();
+  });
+
+  it('hermano: sin nadie en medio, el envío se escribe en la factura', async () => {
+    const factura = { ...FACTURA_VACIA, lines: lineas() };
+    const p = makePrisma(factura);
+
+    await servicio(p).fijarCargo(ORG, 'f1', { extraCharges: 2 });
+
+    expect((factura as Record<string, unknown>).extraCharges).toBe(2);
+  });
+
+  it('⚠️ recibir cuando OTRA petición fijó el envío después de la lectura → el gasto lleva el envío', async () => {
+    const factura: Record<string, unknown> = { ...FACTURA_VACIA, lines: lineas() };
+    const p = makePrisma(factura);
+    intercalar(p, () => {
+      factura.extraCharges = 2;
+    });
+
+    await servicio(p).receive(ORG, 'f1', 'lA', { quantity: 2 } as never);
+
+    // 2 × ($3 + 0,60 de envío): la lectura que cuenta es la de adentro del candado.
+    expect(p.expense.create.mock.calls[0][0].data.amount).toBe(7.2);
+  });
+
+  it('⚠️ recibir una línea que OTRA petición terminó de recibir después de la lectura → 400, sin gasto', async () => {
+    const factura = { ...FACTURA_VACIA, lines: lineas() };
+    const p = makePrisma(factura);
+    intercalar(p, () => {
+      (factura.lines[0] as Record<string, unknown>).received = 2;
+    });
+
+    await expect(servicio(p).receive(ORG, 'f1', 'lA', { quantity: 2 } as never)).rejects.toThrow(/llegó entera/);
+    expect(p.expense.create).not.toHaveBeenCalled();
+  });
+
+  it.each(['fijarCargo', 'receive'] as const)(
+    '%s bloquea la fila de la factura (FOR UPDATE) antes de leer lo que usa',
+    async (metodo) => {
+      const p = makePrisma({ ...FACTURA_VACIA, lines: lineas() });
+      const s = servicio(p);
+      if (metodo === 'fijarCargo') await s.fijarCargo(ORG, 'f1', { extraCharges: 2 });
+      else await s.receive(ORG, 'f1', 'lA', { quantity: 1 } as never);
+
+      const candado = p.$queryRaw.mock.calls.find((c: any) => (c[0] as string[]).join('?').includes('FOR UPDATE'));
+      expect(candado).toBeDefined();
+      expect(candado!.slice(1)).toEqual(expect.arrayContaining(['f1', ORG]));
+    },
+  );
 });

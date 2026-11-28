@@ -342,13 +342,29 @@ export class PurchaseInvoicesService {
     return this.serializar(f, tomado[f.id] ?? 0);
   }
 
-  private async mia(organizationId: string, id: string) {
-    const f = await this.prisma.purchaseInvoice.findFirst({
+  private async mia(organizationId: string, id: string, db: Prisma.TransactionClient = this.prisma) {
+    const f = await db.purchaseInvoice.findFirst({
       where: { id, organizationId },
       include: incluir,
     });
     if (!f) throw new NotFoundException('No existe esa factura');
     return f;
+  }
+
+  /**
+   * EL CANDADO DE LA FACTURA: `SELECT … FOR UPDATE` sobre su fila, dentro de la
+   * transacción que llama.
+   *
+   * ⚠️ **Fijar el envío y recibir se excluyen por acá.** La regla «el envío solo
+   * se fija con nada recibido» y «recibir reparte el envío que hay» leen las dos
+   * el mismo par (envío, recibido). Sin candado, cada una puede leer antes de
+   * que la otra escriba: el envío queda fijado sobre mercadería que ya entró sin
+   * él, o la recepción se cobra sin el envío recién fijado. Con el candado, la
+   * segunda espera a que la primera confirme y **lee después** lo que ésta dejó
+   * (en READ COMMITTED cada sentencia ve lo confirmado antes de empezar).
+   */
+  private async bloquearFactura(tx: Prisma.TransactionClient, organizationId: string, id: string) {
+    await tx.$queryRaw`SELECT id FROM "PurchaseInvoice" WHERE id = ${id} AND "organizationId" = ${organizationId} FOR UPDATE`;
   }
 
   /**
@@ -547,7 +563,21 @@ export class PurchaseInvoicesService {
     }
     const cargo = await this.resolverCargo(organizationId, dto);
     this.exigirValorParaElCargo(f.lines, cargo.extraCharges);
-    await this.prisma.purchaseInvoice.update({ where: { id }, data: cargo });
+    /**
+     * ⚠️ **La regla se vuelve a mirar AL ESCRIBIR**, no solo en la lectura de
+     * arriba (que sirve para dar el 409 rápido). Entre leer y escribir, otra
+     * petición pudo recibir: por eso la escritura es CONDICIONAL —solo si
+     * ninguna línea tiene algo recibido y la factura sigue sin anular— y va
+     * detrás del candado de la factura, el mismo que toma `receive`.
+     */
+    await this.prisma.$transaction(async (tx) => {
+      await this.bloquearFactura(tx, organizationId, id);
+      const { count } = await tx.purchaseInvoice.updateMany({
+        where: { id, organizationId, voidedAt: null, lines: { none: { received: { gt: 0 } } } },
+        data: cargo,
+      });
+      if (count === 0) throw new ConflictException(MENSAJE_ENVIO_CON_ALGO_RECIBIDO);
+    });
     return this.get(organizationId, id);
   }
 
@@ -878,60 +908,76 @@ export class PurchaseInvoicesService {
     lineId: string,
     dto: PurchaseReceiveDto,
   ) {
-    const f = await this.mia(organizationId, id);
-    if (f.voidedAt) throw new BadRequestException('La factura está anulada');
-
-    const linea = f.lines.find((l) => l.id === lineId);
-    if (!linea) throw new NotFoundException('Esa línea no es de esta factura');
-
-    const pendiente = linea.quantity - linea.received;
-    if (pendiente <= 0) throw new BadRequestException('Esa línea ya llegó entera');
-    if (dto.quantity > pendiente) {
-      throw new BadRequestException(
-        `Pediste ${linea.quantity} y ya recibiste ${linea.received}: no puedes recibir ${dto.quantity} más.`,
-      );
+    // Lectura temprana: la factura ajena, anulada o la línea que no es suya
+    // salen sin abrir una transacción.
+    const previa = await this.mia(organizationId, id);
+    if (previa.voidedAt) throw new BadRequestException('La factura está anulada');
+    if (!previa.lines.some((l) => l.id === lineId)) {
+      throw new NotFoundException('Esa línea no es de esta factura');
     }
 
     const fecha = dto.date ? new Date(dto.date) : new Date();
-    /**
-     * ⚠️ **EL PRECIO QUE TE COBRARON.** Sin informar nada se usa el de la
-     * línea, que es el caso normal (llegó a lo pactado). `?? ` y no `||`: un
-     * precio informado de **0** es un dato verdadero —un rollo regalado— y con
-     * `||` se habría leído como "no informó nada" y cobrado el pedido.
-     *
-     * ⚠️ **La línea NO se reescribe.** Es el pedido, y lo que falta llegar se
-     * sigue valuando a ese precio; pisarla dejaría la factura sin memoria de lo
-     * que habías acordado.
-     */
-    const precio = dto.unitPrice ?? n(linea.unitPrice);
-    /**
-     * ⚠️ **EL ENVÍO VA EN EL MONTO DEL GASTO**: su parte (repartida por el valor
-     * neto de las líneas) sube el costo por unidad de lo que entra. Es el MISMO
-     * camino que el precio: de este monto salen el precio del rollo
-     * (`recalcularPrecioDelRollo`) y el paquete del insumo
-     * (`paqueteSigueALaUltimaCompra`), así que no hace falta otro.
-     *
-     * Va encima del precio de ESTA entrega, aunque sea uno informado: el envío
-     * es un costo de traerla, no parte del precio del proveedor. Las líneas y el
-     * envío ya no cambian (con algo recibido no se corrigen), así que la parte
-     * de la línea es la misma en todas sus recepciones.
-     */
-    const cargoDeLinea = cargosDeLineas(f.lines, f.extraCharges)[f.lines.indexOf(linea)] ?? 0;
-    const monto = montoDeRecepcion(dto.quantity, precio, cargoDeLinea, linea.quantity);
-    /** Lo que cuesta UNA unidad con su envío: con eso nace la ficha nueva. */
-    const costoUnitario = montoDeRecepcion(1, precio, cargoDeLinea, linea.quantity);
-
-    // ⚠️ Una línea que pide algo nuevo y NO dice qué es no se adivina: adivinar
-    // "filamento" es justo lo que dejaba un rollo llamado "Impresora A2". El
-    // schema Zod ya lo frena al cargar la factura; esto cubre una fila vieja o
-    // un script. Antes de la transacción: el 400 sale sin haber escrito nada.
-    if (!linea.materialId && !linea.printerId && !linea.componentId && !linea.nuevoTipo) {
-      throw new BadRequestException(
-        'Esa línea pide algo que todavía no tienes pero no dice si es filamento, impresora o insumo. Elígelo en la factura antes de recibir.',
-      );
-    }
 
     const materialId = await this.prisma.$transaction(async (tx) => {
+      /**
+       * ⚠️ **TODO lo que decide el monto se lee DESPUÉS del candado**: el envío,
+       * lo que vale cada línea y cuánto ya llegó. Leído afuera, otra petición
+       * podía fijar el envío (o recibir la misma línea) entre la lectura y el
+       * gasto, y la recepción se cobraba sin el envío o recibía de más. Ver
+       * `bloquearFactura`.
+       */
+      await this.bloquearFactura(tx, organizationId, id);
+      const f = await this.mia(organizationId, id, tx);
+      if (f.voidedAt) throw new BadRequestException('La factura está anulada');
+      const linea = f.lines.find((l) => l.id === lineId);
+      if (!linea) throw new NotFoundException('Esa línea no es de esta factura');
+
+      const pendiente = linea.quantity - linea.received;
+      if (pendiente <= 0) throw new BadRequestException('Esa línea ya llegó entera');
+      if (dto.quantity > pendiente) {
+        throw new BadRequestException(
+          `Pediste ${linea.quantity} y ya recibiste ${linea.received}: no puedes recibir ${dto.quantity} más.`,
+        );
+      }
+
+      /**
+       * ⚠️ **EL PRECIO QUE TE COBRARON.** Sin informar nada se usa el de la
+       * línea, que es el caso normal (llegó a lo pactado). `?? ` y no `||`: un
+       * precio informado de **0** es un dato verdadero —un rollo regalado— y con
+       * `||` se habría leído como "no informó nada" y cobrado el pedido.
+       *
+       * ⚠️ **La línea NO se reescribe.** Es el pedido, y lo que falta llegar se
+       * sigue valuando a ese precio; pisarla dejaría la factura sin memoria de lo
+       * que habías acordado.
+       */
+      const precio = dto.unitPrice ?? n(linea.unitPrice);
+      /**
+       * ⚠️ **EL ENVÍO VA EN EL MONTO DEL GASTO**: su parte (repartida por el valor
+       * neto de las líneas) sube el costo por unidad de lo que entra. Es el MISMO
+       * camino que el precio: de este monto salen el precio del rollo
+       * (`recalcularPrecioDelRollo`) y el paquete del insumo
+       * (`paqueteSigueALaUltimaCompra`), así que no hace falta otro.
+       *
+       * Va encima del precio de ESTA entrega, aunque sea uno informado: el envío
+       * es un costo de traerla, no parte del precio del proveedor. Las líneas y el
+       * envío ya no cambian (con algo recibido no se corrigen), así que la parte
+       * de la línea es la misma en todas sus recepciones.
+       */
+      const cargoDeLinea = cargosDeLineas(f.lines, f.extraCharges)[f.lines.indexOf(linea)] ?? 0;
+      const monto = montoDeRecepcion(dto.quantity, precio, cargoDeLinea, linea.quantity);
+      /** Lo que cuesta UNA unidad con su envío: con eso nace la ficha nueva. */
+      const costoUnitario = montoDeRecepcion(1, precio, cargoDeLinea, linea.quantity);
+
+      // ⚠️ Una línea que pide algo nuevo y NO dice qué es no se adivina: adivinar
+      // "filamento" es justo lo que dejaba un rollo llamado "Impresora A2". El
+      // schema Zod ya lo frena al cargar la factura; esto cubre una fila vieja o
+      // un script. Antes de cualquier escritura: el 400 sale sin haber escrito nada.
+      if (!linea.materialId && !linea.printerId && !linea.componentId && !linea.nuevoTipo) {
+        throw new BadRequestException(
+          'Esa línea pide algo que todavía no tienes pero no dice si es filamento, impresora o insumo. Elígelo en la factura antes de recibir.',
+        );
+      }
+
       // Una ficha que nace acá: lo que nunca compraste no existía hasta que
       // llegó. El resto de sus datos se corrige después desde su catálogo.
       let matId = linea.materialId;
