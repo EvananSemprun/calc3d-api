@@ -3931,7 +3931,7 @@ estos guardianes (una lista fija dejó 19 formas sin corregir).
 `PATCH /materials/:id/unir` y `PATCH /components/:id/unir` (`{ destinoId }`), más su vista previa `GET .../unir?destinoId=` (solo lectura). PATCH y no POST: el test «no hay alta suelta» prohíbe POST en materiales.
 
 - ⚠️ **Repunta, no reescribe**: compras, líneas de factura y conteos cambian de ficha; ningún monto ni fecha se toca. Una sola transacción; el origen se borra al final y solo si nada quedó apuntándole.
-- ⚠️ **El precio sale de la ÚLTIMA compra del conjunto** (decisión del dueño). En insumos se conserva el tamaño de paquete del destino y se ajusta `packagePrice` (`paquetePrecioDesdeCompra`).
+- ⚠️ **El precio sale de la ÚLTIMA compra del conjunto** (decisión del dueño). En insumos se conserva el tamaño de paquete del destino y se ajusta `packagePrice` (`paqueteDesdeCompraDeInsumo`, ver «La cantidad de una compra de insumo» abajo).
 - ⚠️ **Los costeos de la tienda referencian por NOMBRE** (`StoreProduct.input`): unir renombra esa línea al nombre del destino (`renombrarEnCosteo`), sin tocar el costo congelado. Sin esto el recosteo dejaría la línea «sin encontrar».
 - ⚠️ **Dos fichas de filamento con distinto `rollGrams` NO se unen**: el costo por gramo de las compras pasadas sale de esos gramos.
 - ⚠️ **Conteos del mismo mes en las dos fichas se SUMAN** (cerrar escribe todas las fichas, así que chocar es lo normal; `@@unique([materialId, month])`).
@@ -3962,6 +3962,35 @@ estos guardianes (una lista fija dejó 19 formas sin corregir).
 - **Los conteos del mismo mes se SUMAN**: si había 3 rollos anotados en una ficha y 1 en su duplicada, en el estante había 4. Quedarse con el del destino borraría rollos de un mes ya cerrado. Lo que cambia es el **desglose por ficha** de meses pasados, no el total.
 - **Dos fichas de filamento de distinto `rollGrams` NO se unen** (400): cambiaría el costo por gramo de las compras pasadas.
 - ⚠️ **«Unir no cambia el análisis por marca/tipo/color» SOLO vale si las dos fichas comparten marca, tipo y color.** Unir repunta compras a la ficha destino, y el análisis agrupa por la marca/tipo/color de LA FICHA de cada compra: si difieren (p. ej. el origen sin marca y el destino «Sunlu»), el **total** comprado (rollos y dinero) se mantiene al centavo pero el **desglose** se mueve de grupo. El plan original lo pedía sin este matiz y estaba mal; `historico-no-cambia.spec.ts` fija el caso de igual marca y color, y el total en general. Tampoco es invariante `valor.techo` del inventario: el precio del destino se recalcula.
+
+### La cantidad de una compra de insumo NO cuenta siempre lo mismo (2026-11-28, shared 0.103.0, sin migración)
+
+`Expense.quantity` de un insumo depende de **por qué puerta entró la compra**, y leerla siempre como unidades dejaba el paquete de 100 de «Argolla llavero» en **$984** con una compra de $9,84 por 1 paquete:
+
+| Origen | Cómo se reconoce | `amount / quantity` es |
+|---|---|---|
+| Recibir factura | `purchaseInvoiceLineId` (manda sobre `source`) | por **unidad** |
+| Importación del Excel | `source = EXCEL_IMPORT`, sin factura (`import-negocio.mjs` guardó `quantity = cantidad`) | por **unidad** |
+| Registrar compra | `source = MANUAL`, sin factura (el panel guarda `monto / cantidad` como `packagePrice`) | por **paquete de SU ficha** → se divide por el `unitsPerPackage` de la ficha dueña de la compra |
+| `RECONCILIATION` / `MIGRATION` | — | `null`: no se adivina (`switch` exhaustivo con `never`) |
+
+- **Una sola cuenta**, en `shared/calc/unir-fichas.ts`: `costoPorUnidadDeCompraDeInsumo(compra, unidadesDeSuFicha)` y `paqueteDesdeCompraDeInsumo(compra, unidadesDeSuFicha, unidadesDelDestino)` (redondea a 4 una sola vez, al final). La usan **Unir** (`ComponentsService.planearUnion`) y **Recibir** (`PurchaseInvoicesService.paqueteSigueALaUltimaCompra`). `paquetePrecioDesdeCompra` se borró: trataba todo como unidades.
+- ⚠️ **Al unir, la compra de Registrar compra se divide por el paquete de SU ficha**, que puede ser el origen o el destino, con tamaños distintos (1 paquete de 25 por $9,84 → $0,3936 la unidad → $39,36 el paquete de 100).
+- `UnionVista` ganó **`paquete: { unidades, antes, despues } | null`** (null en filamento): el diálogo dice «El paquete de 100 de «Argolla llavero» queda en $9,84 (hoy $9,86)» para que un error de orden de magnitud se vea antes de confirmar.
+- Las líneas de factura **no recibidas** no cuentan como compra (no son un `Expense` todavía).
+- Verificado contra producción por una consulta de solo lectura (28/11): las 9 compras de insumos cuadran con la tabla (5 `EXCEL_IMPORT` por unidad, 3 `MANUAL` directas con cantidad 1 por paquete, 1 por factura).
+- Regresión: `calc/unir-fichas.spec.ts` (shared, las 9 compras reales) y `components/components.unir.spec.ts` (5 del caso de la argolla). Mutaciones: Registrar compra por unidad **6 shared / 3 api**, ignorar la factura **3**, el Excel por paquete **7**, dividir por el paquete del destino en vez del de su ficha **1**.
+
+### Recibir una factura fija el paquete del insumo que ya existe (2026-11-28)
+
+`receive()` de una línea con `componentId` (un insumo que **ya existía**), **dentro de la misma transacción**: si el gasto recién creado es la compra **más reciente** de la ficha (`date` desc, `createdAt` desc, `quantity > 0`), `packagePrice = paqueteDesdeCompraDeInsumo(...)`. Si hay una compra posterior, no se toca. Espejo de `recalcularPrecioDelRollo`, con dos diferencias deliberadas:
+
+- ⚠️ **Solo al recibir, y solo si es la última.** No se recalcula desde «la última compra» en general: Registrar compra deja **elegir** no actualizar el precio (checkbox), y recalcular desde una compra MANUAL pisaría esa decisión.
+- ⚠️ **Deshacer la recepción NO devuelve el precio anterior** (deuda conocida, fuera del plan del 28/11). El filamento sí lo hace.
+- El insumo que **nace** al recibir no se reescribe: ya nace con el precio de la compra y `unitsPerPackage: 1`.
+- La escritura es `updateMany` con `organizationId` en el `where`.
+- **La C-0009** (100 × $0,0986, sin recibir el 28/11): al recibirla entera o en parte, «Argolla llavero» queda en **$9,86** el paquete de 100, lo mismo que el dueño puso a mano. Una C-0009 ya recibida antes de este cambio **no se recalcula sola**.
+- Regresión: 8 tests en `purchase-invoices.service.spec.ts` (el mock ahora **guarda** el gasto que crea `receive` y entiende `{ gt }`). Mutaciones: no actualizar **5**, ignorar «si es la última» **1**, leer la recepción como paquetes **4**.
 
 ### Borrar con historial: el rechazo ofrece la salida
 

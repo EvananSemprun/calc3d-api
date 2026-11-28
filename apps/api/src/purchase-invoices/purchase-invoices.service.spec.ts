@@ -28,7 +28,8 @@ const FILAS = {
   ],
   printer: [{ id: 'imp-mia', organizationId: ORG }],
   component: [
-    { id: 'ins-mio', organizationId: ORG },
+    // «Argolla llavero» de producción: paquete de 100 que el dueño dejó a mano en $9,86.
+    { id: 'ins-mio', organizationId: ORG, name: 'Argolla llavero', packagePrice: 9.86, unitsPerPackage: 100 },
     { id: 'ins-ajeno', organizationId: OTRA },
   ],
   counterparty: [
@@ -64,6 +65,10 @@ const coincide = (fila: Record<string, unknown>, where: Record<string, unknown>)
     // los tests de "no se rechaza contra sí misma" pasaban sin probar nada.
     if (v && typeof v === 'object' && 'not' in (v as Record<string, unknown>)) {
       return fila[k] !== (v as { not: unknown }).not;
+    }
+    // `{ gt: n }` también es un operador: sin esto, «compras con cantidad» no encontraba ninguna.
+    if (v && typeof v === 'object' && 'gt' in (v as Record<string, unknown>)) {
+      return typeof fila[k] === 'number' && (fila[k] as number) > ((v as { gt: number }).gt);
     }
     return fila[k] === v;
   });
@@ -121,6 +126,7 @@ function makePrisma(
       create: jest.fn(() => Promise.resolve({ id: 'ins-nuevo' })) as jest.Mock,
       // Para poder AFIRMAR que deshacer una recepción no borra la ficha.
       delete: jest.fn() as jest.Mock,
+      updateMany: jest.fn(() => Promise.resolve({ count: 1 })) as jest.Mock,
     },
     counterparty: tabla(FILAS.counterparty),
     cashAccount: tabla(FILAS.cashAccount),
@@ -177,7 +183,15 @@ function makePrisma(
       findFirst: jest.fn(({ where, orderBy }: Consulta) =>
         Promise.resolve(ordenar(gastos.filter((g) => coincide(g, where)), orderBy)[0] ?? null),
       ),
-      create: jest.fn(),
+      /**
+       * Recibir CREA el gasto, y el mock lo guarda de verdad: así «¿es la compra
+       * más reciente de la ficha?» se responde contra lo que dejó el servicio.
+       */
+      create: jest.fn(({ data }: { data: any }) => {
+        const fila = { id: `g-recibido-${gastos.length + 1}`, createdAt: new Date(), source: 'MANUAL', ...data };
+        gastos.push(fila);
+        return Promise.resolve(fila);
+      }),
       delete: jest.fn(({ where }: { where: { id: string } }) => {
         const i = gastos.findIndex((g) => g.id === where.id);
         if (i >= 0) gastos.splice(i, 1);
@@ -2568,5 +2582,118 @@ describe('PurchaseInvoicesService — una factura de OTRA organización no se al
     expect(mias.map((f: { id: string }) => f.id)).toEqual(['f1']);
     const suyas = await servicio(p).list(OTRA);
     expect(suyas.map((f: { id: string }) => f.id)).toEqual(['f-ajena']);
+  });
+});
+
+/**
+ * RECIBIR UNA FACTURA ACTUALIZA EL PRECIO DEL INSUMO QUE YA EXISTE (28/11,
+ * tarea 4). Espejo de `recalcularPrecioDelRollo` del filamento: si la recepción
+ * es la compra MÁS RECIENTE de la ficha, el paquete pasa a costo por unidad ×
+ * unidades del paquete (la misma cuenta que Unir, `paqueteDesdeCompraDeInsumo`).
+ *
+ * El caso real: «Argolla llavero» (paquete de 100, $9,86 a mano), con una
+ * Registrar compra del 12/11 de $9,84 por 1 paquete, y la C-0009 del 28/11:
+ * 100 × $0,0986, todavía sin recibir.
+ */
+describe('PurchaseInvoicesService — recibir un insumo que ya existe fija su paquete', () => {
+  const compraManual = (fecha: string, over: Record<string, unknown> = {}) => ({
+    id: `manual-${fecha}`,
+    organizationId: ORG,
+    componentId: 'ins-mio',
+    amount: 9.84,
+    quantity: 1,
+    date: new Date(`${fecha}T00:00:00Z`),
+    createdAt: new Date(`${fecha}T15:00:00Z`),
+    source: 'MANUAL',
+    purchaseInvoiceLineId: null,
+    ...over,
+  });
+  const c0009 = (gastos: Record<string, unknown>[], over: Record<string, unknown> = {}) =>
+    makePrisma(
+      {
+        ...FACTURA_VACIA,
+        supplierId: 'prov-mio',
+        lines: [
+          linea({
+            materialId: null,
+            material: null,
+            componentId: 'ins-mio',
+            component: { id: 'ins-mio', name: 'Argolla llavero' },
+            quantity: 100,
+            unitPrice: 0.0986,
+            ...over,
+          }),
+        ],
+      },
+      gastos,
+    );
+  const paqueteFijado = (p: ReturnType<typeof makePrisma>) => p.component.updateMany.mock.calls.map((c: any) => c[0]);
+
+  it('C-0009: recibir 100 × $0,0986 deja el paquete de 100 en $9,86, lo mismo que el dueño puso a mano', async () => {
+    const p = c0009([compraManual('2026-11-12')]);
+
+    await servicio(p).receive(ORG, 'f1', 'l1', { quantity: 100, date: '2026-11-28' } as never);
+
+    expect(paqueteFijado(p)).toEqual([{ where: { id: 'ins-mio', organizationId: ORG }, data: { packagePrice: 9.86 } }]);
+  });
+
+  it('una recepción parcial (40 de 100) da el mismo costo por unidad: el paquete sigue en $9,86', async () => {
+    const p = c0009([compraManual('2026-11-12')]);
+
+    await servicio(p).receive(ORG, 'f1', 'l1', { quantity: 40, date: '2026-11-28' } as never);
+
+    expect(paqueteFijado(p)).toEqual([{ where: { id: 'ins-mio', organizationId: ORG }, data: { packagePrice: 9.86 } }]);
+  });
+
+  it('el precio que te COBRARON manda: 100 a $0,09 informados → paquete de $9,00', async () => {
+    const p = c0009([compraManual('2026-11-12')]);
+
+    await servicio(p).receive(ORG, 'f1', 'l1', { quantity: 100, unitPrice: 0.09, date: '2026-11-28' } as never);
+
+    expect(paqueteFijado(p)).toEqual([{ where: { id: 'ins-mio', organizationId: ORG }, data: { packagePrice: 9 } }]);
+  });
+
+  it('si hay una compra POSTERIOR (Registrar compra del 30/11), el paquete no se toca', async () => {
+    const p = c0009([compraManual('2026-11-12'), compraManual('2026-11-30')]);
+
+    await servicio(p).receive(ORG, 'f1', 'l1', { quantity: 100, date: '2026-11-28' } as never);
+
+    expect(p.component.updateMany).not.toHaveBeenCalled();
+    // …pero la recepción se hizo igual: el gasto existe y la línea sube.
+    expect(p.expense.create).toHaveBeenCalledTimes(1);
+    expect(p.purchaseInvoiceLine.update).toHaveBeenCalledWith({ where: { id: 'l1' }, data: { received: 100 } });
+  });
+
+  it('hermano: sin ninguna compra anterior, la recepción es la última y fija el paquete', async () => {
+    const p = c0009([]);
+
+    await servicio(p).receive(ORG, 'f1', 'l1', { quantity: 100, date: '2026-11-28' } as never);
+
+    expect(paqueteFijado(p)).toEqual([{ where: { id: 'ins-mio', organizationId: ORG }, data: { packagePrice: 9.86 } }]);
+  });
+
+  it('el mismo día que otra compra, gana la que se cargó después (la recepción)', async () => {
+    const p = c0009([compraManual('2026-11-28', { createdAt: new Date('2000-01-01') })]);
+
+    await servicio(p).receive(ORG, 'f1', 'l1', { quantity: 100, date: '2026-11-28' } as never);
+
+    expect(paqueteFijado(p)).toHaveLength(1);
+  });
+
+  it('una línea de FILAMENTO no toca ningún insumo', async () => {
+    const p = makePrisma({ ...FACTURA_VACIA, supplierId: 'prov-mio', lines: [linea({ quantity: 2, unitPrice: 25 })] });
+
+    await servicio(p).receive(ORG, 'f1', 'l1', { quantity: 2, date: '2026-11-28' } as never);
+
+    expect(p.component.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('el insumo que NACE al recibir no se reescribe: ya nace con el precio de la compra', async () => {
+    const p = c0009([], { componentId: null, component: null, nombreNuevo: 'Placa', nuevoTipo: 'COMPONENT', quantity: 1, unitPrice: 40 });
+
+    await servicio(p).receive(ORG, 'f1', 'l1', { quantity: 1, date: '2026-11-28' } as never);
+
+    expect(p.component.create.mock.calls[0][0].data.packagePrice).toBe(40);
+    expect(p.component.updateMany).not.toHaveBeenCalled();
   });
 });

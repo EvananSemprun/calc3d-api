@@ -33,11 +33,13 @@ import {
   type PurchaseVoidDto,
   type FacturaConSaldoAFavor,
   type MotivoDeRechazo,
+  paqueteDesdeCompraDeInsumo,
 } from '@calc3d/shared';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { exigirConfirmacionDeConciliacion } from '../common/conciliacion-guard';
+import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ExpensesModule } from '../expenses/expenses.module';
 import { ExpensesService } from '../expenses/expenses.service';
@@ -820,7 +822,7 @@ export class PurchaseInvoicesService {
         }
       }
 
-      await tx.expense.create({
+      const gasto = await tx.expense.create({
         data: {
           organizationId,
           date: fecha,
@@ -853,12 +855,52 @@ export class PurchaseInvoicesService {
         where: { id: lineId },
         data: { received: linea.received + dto.quantity },
       });
+      // Solo un insumo que YA existía: el que nace acá ya nace con este precio.
+      if (linea.componentId) await this.paqueteSigueALaUltimaCompra(tx, organizationId, linea.componentId, gasto.id);
       return matId;
     });
 
     // Fuera de la transacción: lee la última compra, que recién ahora existe.
     await this.expenses.recalcularPrecioDelRollo(organizationId, materialId);
     return this.get(organizationId, id);
+  }
+
+  /**
+   * EL PAQUETE DEL INSUMO SIGUE A SU ÚLTIMA COMPRA (28/11): espejo de
+   * `recalcularPrecioDelRollo` del filamento, pero SOLO cuando la recepción que
+   * se acaba de crear es la compra más reciente de la ficha (por fecha y, a
+   * igualdad, por `createdAt`). Si hay una posterior, ese precio es más nuevo y
+   * no se toca. Antes recibir no movía `packagePrice` y la C-0009 dejaba la
+   * argolla con el costo viejo.
+   *
+   * La cuenta es `paqueteDesdeCompraDeInsumo`, la MISMA que usa Unir: con dos
+   * cuentas, unir y recibir dirían precios distintos para la misma compra.
+   *
+   * Dentro de la transacción de `receive()`: la recepción y el precio quedan
+   * juntos o ninguno. No se reintenta (regla: nunca reintentar con una
+   * transacción abierta).
+   */
+  private async paqueteSigueALaUltimaCompra(
+    tx: Prisma.TransactionClient,
+    organizationId: string,
+    componentId: string,
+    gastoId: string,
+  ) {
+    const ficha = await tx.component.findFirst({ where: { id: componentId, organizationId } });
+    if (!ficha) return;
+    const ultima = await tx.expense.findFirst({
+      where: { organizationId, componentId, quantity: { gt: 0 } },
+      orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
+      select: { id: true, amount: true, quantity: true, purchaseInvoiceLineId: true, source: true },
+    });
+    if (ultima?.id !== gastoId) return;
+    const paquete = paqueteDesdeCompraDeInsumo(
+      { ...ultima, amount: Number(ultima.amount) },
+      ficha.unitsPerPackage,
+      ficha.unitsPerPackage,
+    );
+    if (paquete === null) return;
+    await tx.component.updateMany({ where: { id: componentId, organizationId }, data: { packagePrice: paquete } });
   }
 
   /**
