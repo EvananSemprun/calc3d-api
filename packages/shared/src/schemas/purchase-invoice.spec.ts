@@ -5,6 +5,8 @@ import {
   PurchaseReceiveSchema,
   PurchaseInvoiceCreateSchema,
   PurchaseInvoiceExtraChargesSchema,
+  MONTO_MAXIMO_DE_COMPRA,
+  MONTO_MAXIMO_EN_MONEDA,
 } from './api';
 
 /**
@@ -589,5 +591,73 @@ describe('El envío entra al CREAR; al corregir la factura no viaja', () => {
   it('PurchaseInvoiceUpsertSchema (corregir) lo descarta: el envío tiene su propia puerta', () => {
     const r = PurchaseInvoiceUpsertSchema.parse({ ...factura, extraCharges: 2 } as never);
     expect('extraCharges' in r).toBe(false);
+  });
+});
+
+/**
+ * EL TOPE DE LOS MONTOS (revisión de la fase 3, 2026-11-28).
+ *
+ * Las columnas son `Decimal(12,4)` (USD: hasta 99.999.999,9999) y
+ * `Decimal(14,4)` (lo pagado en otra moneda). Un número que no entra hacía que
+ * Postgres rechazara la escritura y el cliente recibiera un **500** sin decir
+ * qué estaba mal. Ahora es un 400 con el campo y el motivo. Cada rechazo va con
+ * su hermano en el tope exacto, que pasa.
+ */
+describe('el tope de los montos de una compra', () => {
+  const mensajes = (r: { success: boolean; error?: { issues: { message: string; path: (string | number)[] }[] } }) =>
+    r.success ? '' : r.error!.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join(' | ');
+  const linea = (over: Record<string, unknown>) => ({ materialId: 'mat', quantity: 1, ...over });
+  const DE_MAS = MONTO_MAXIMO_DE_COMPRA + 1;
+
+  it('los topes son los de las columnas: Decimal(12,4) y Decimal(14,4)', () => {
+    expect(MONTO_MAXIMO_DE_COMPRA).toBe(99_999_999.9999);
+    expect(MONTO_MAXIMO_EN_MONEDA).toBe(9_999_999_999.9999);
+  });
+
+  it.each([
+    ['unitPrice', { unitPrice: DE_MAS }],
+    ['listPrice', { listPrice: DE_MAS }],
+    ['discountValue', { listPrice: 10, discountType: 'AMOUNT', discountValue: DE_MAS }],
+  ])('una línea con %s más grande que el tope → se rechaza diciendo cuál', (campo, over) => {
+    expect(mensajes(PurchaseInvoiceLineSchema.safeParse(linea(over)))).toMatch(
+      new RegExp(`${campo}: .*demasiado grande`, 'i'),
+    );
+  });
+
+  it.each([
+    ['unitPrice', { unitPrice: MONTO_MAXIMO_DE_COMPRA }],
+    ['listPrice', { listPrice: MONTO_MAXIMO_DE_COMPRA }],
+    ['discountValue', { listPrice: MONTO_MAXIMO_DE_COMPRA, discountType: 'AMOUNT', discountValue: MONTO_MAXIMO_DE_COMPRA }],
+  ])('hermano: %s justo en el tope pasa', (_, over) => {
+    expect(PurchaseInvoiceLineSchema.safeParse(linea(over)).success).toBe(true);
+  });
+
+  it('el envío en USD más grande que el tope → se rechaza', () => {
+    expect(mensajes(PurchaseInvoiceExtraChargesSchema.safeParse({ extraCharges: DE_MAS }))).toMatch(
+      /extraCharges: .*demasiado grande/i,
+    );
+    expect(PurchaseInvoiceExtraChargesSchema.safeParse({ extraCharges: MONTO_MAXIMO_DE_COMPRA }).success).toBe(true);
+  });
+
+  it('lo pagado de envío en otra moneda más grande que SU tope (14,4) → se rechaza', () => {
+    const en = (extraChargesForeign: number) =>
+      PurchaseInvoiceExtraChargesSchema.safeParse({ extraChargesCurrencyLabel: 'Binance / USDT', extraChargesForeign });
+    expect(mensajes(en(MONTO_MAXIMO_EN_MONEDA + 1))).toMatch(/extraChargesForeign: .*demasiado grande/i);
+    // El de la moneda es más ancho que el del USD: 100 millones de Bs sí entran.
+    expect(en(MONTO_MAXIMO_EN_MONEDA).success).toBe(true);
+    expect(en(DE_MAS).success).toBe(true);
+  });
+
+  it('al CARGAR la factura el envío tiene el mismo tope', () => {
+    const factura = { date: '2026-11-28', lines: [linea({ unitPrice: 10 })] };
+    expect(PurchaseInvoiceCreateSchema.safeParse({ ...factura, extraCharges: DE_MAS }).success).toBe(false);
+    expect(PurchaseInvoiceCreateSchema.safeParse({ ...factura, extraCharges: MONTO_MAXIMO_DE_COMPRA }).success).toBe(true);
+  });
+
+  it('el precio informado al recibir más grande que el tope → se rechaza', () => {
+    expect(mensajes(PurchaseReceiveSchema.safeParse({ quantity: 1, unitPrice: DE_MAS }))).toMatch(
+      /unitPrice: .*demasiado grande/i,
+    );
+    expect(PurchaseReceiveSchema.safeParse({ quantity: 1, unitPrice: MONTO_MAXIMO_DE_COMPRA }).success).toBe(true);
   });
 });

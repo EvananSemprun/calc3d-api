@@ -1094,6 +1094,20 @@ export const NuevoTipoSchema = z.enum(['MATERIAL', 'PRINTER', 'COMPONENT']);
 export type NuevoTipo = z.infer<typeof NuevoTipoSchema>;
 
 /**
+ * EL TOPE DE UN MONTO EN USD DE UNA COMPRA: lo que entra en `Decimal(12,4)`,
+ * la columna de los precios de línea, del envío y del monto del gasto.
+ *
+ * ⚠️ **No es una regla de negocio, es el tamaño de la columna.** Sin esto, un
+ * número que no entra llegaba hasta Postgres, que rechazaba la escritura, y el
+ * cliente recibía un 500 sin decir qué campo estaba mal. Con el tope es un 400
+ * que lo dice.
+ */
+export const MONTO_MAXIMO_DE_COMPRA = 99_999_999.9999;
+/** Lo mismo para lo pagado en OTRA moneda: `Decimal(14,4)` (hay monedas de muchos ceros). */
+export const MONTO_MAXIMO_EN_MONEDA = 9_999_999_999.9999;
+export const MENSAJE_MONTO_DEMASIADO_GRANDE = 'El monto es demasiado grande: no entra en la base. Revisa los ceros';
+
+/**
  * Una línea: qué se pidió, cuánto y a cuánto.
  *
  * ⚠️ **`materialId`, `printerId` y `nombreNuevo` son EXCLUYENTES.** Dos a la
@@ -1147,15 +1161,25 @@ export const PurchaseInvoiceLineSchema = z
      * servidor (`precioDeLineaDeCompra`). Es opcional solo por eso; sin precio
      * de lista sigue siendo obligatorio (ver el `refine` de abajo).
      */
-    unitPrice: z.number().min(0, 'El precio no puede ser negativo').optional(),
+    unitPrice: z.number().min(0, 'El precio no puede ser negativo').max(MONTO_MAXIMO_DE_COMPRA, MENSAJE_MONTO_DEMASIADO_GRANDE).optional(),
     /**
      * DESCUENTO POR LÍNEA (fase 3, 2026-11-28): el precio de LISTA por unidad y
      * el descuento, en dólares (`AMOUNT`) o en porcentaje (`PERCENT`, en puntos:
      * 20 = 20 %). Lo que cuesta y lo que entra al inventario es el NETO.
      */
-    listPrice: z.number().min(0, 'El precio de lista no puede ser negativo').optional().nullable(),
+    listPrice: z
+      .number()
+      .min(0, 'El precio de lista no puede ser negativo')
+      .max(MONTO_MAXIMO_DE_COMPRA, MENSAJE_MONTO_DEMASIADO_GRANDE)
+      .optional()
+      .nullable(),
     discountType: z.enum(TIPOS_DE_DESCUENTO).optional().nullable(),
-    discountValue: z.number().min(0, 'El descuento no puede ser negativo').optional().nullable(),
+    discountValue: z
+      .number()
+      .min(0, 'El descuento no puede ser negativo')
+      .max(MONTO_MAXIMO_DE_COMPRA, MENSAJE_MONTO_DEMASIADO_GRANDE)
+      .optional()
+      .nullable(),
     /**
      * RECARGA (sin carrete) o rollo CON CARRETE, dicho por el proveedor.
      *
@@ -1289,11 +1313,17 @@ const parDeMonedaDelEnvio = (
  */
 export const PurchaseInvoiceExtraChargesSchema = z
   .object({
-    extraCharges: z.number().min(0, 'El envío no puede ser negativo').optional().nullable(),
+    extraCharges: z
+      .number()
+      .min(0, 'El envío no puede ser negativo')
+      .max(MONTO_MAXIMO_DE_COMPRA, MENSAJE_MONTO_DEMASIADO_GRANDE)
+      .optional()
+      .nullable(),
     extraChargesCurrencyLabel: z.string().trim().min(1).optional().nullable(),
     extraChargesForeign: z
       .number()
       .positive('Lo pagado de envío en esa moneda tiene que ser mayor que cero')
+      .max(MONTO_MAXIMO_EN_MONEDA, MENSAJE_MONTO_DEMASIADO_GRANDE)
       .optional()
       .nullable(),
   })
@@ -1439,7 +1469,12 @@ export const PurchaseReceiveSchema = z.object({
    * Cero se acepta —un rollo regalado es un dato verdadero—; negativo no: una
    * factura no es el lugar para una devolución.
    */
-  unitPrice: z.number().min(0, 'El precio no puede ser negativo').optional().nullable(),
+  unitPrice: z
+    .number()
+    .min(0, 'El precio no puede ser negativo')
+    .max(MONTO_MAXIMO_DE_COMPRA, MENSAJE_MONTO_DEMASIADO_GRANDE)
+    .optional()
+    .nullable(),
   /** Cuándo llegó. Por defecto, hoy. */
   date: FECHA_OPCIONAL,
   /** Para una ficha que nace en esta recepción. */

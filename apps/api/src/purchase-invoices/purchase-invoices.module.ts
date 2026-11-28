@@ -40,8 +40,10 @@ import {
   type MotivoDeRechazo,
   paqueteDesdeCompraDeInsumo,
   precioDeLineaDeCompra,
-  repartirCargo,
+  repartirCargoEntreLineas,
   montoDeRecepcion,
+  MONTO_MAXIMO_DE_COMPRA,
+  MENSAJE_MONTO_DEMASIADO_GRANDE,
   cargoPorUnidad,
   MENSAJE_ENVIO_CON_ALGO_RECIBIDO,
 } from '@calc3d/shared';
@@ -59,15 +61,18 @@ const n = (x: unknown) => Number(x);
 
 /**
  * LA PARTE DEL ENVÍO DE CADA LÍNEA, en el orden de las líneas. Una sola cuenta
- * (`repartirCargo`, shared) para el total, la pantalla y la recepción: con dos,
- * la factura y el gasto dirían cosas distintas sobre la misma mercadería.
+ * (`repartirCargoEntreLineas`, shared, en Decimal) para el total, la pantalla y
+ * la recepción: con dos, la factura y el gasto dirían cosas distintas sobre la
+ * misma mercadería. ⚠️ Hasta la revisión del 28/11 el valor de cada línea se
+ * calculaba acá en coma flotante y el desempate del resto podía caer en otra
+ * línea que la de `invoiceTotals`.
  */
 const cargosDeLineas = (
   lineas: { quantity: number; unitPrice: unknown }[],
   cargo: unknown,
 ): number[] =>
-  repartirCargo(
-    lineas.map((l) => Math.max(l.quantity, 0) * Math.max(n(l.unitPrice), 0)),
+  repartirCargoEntreLineas(
+    lineas.map((l) => ({ quantity: l.quantity, unitPrice: n(l.unitPrice) })),
     cargo == null ? 0 : n(cargo),
   );
 
@@ -91,6 +96,13 @@ const SIN_CARGO: CargoGuardado = {
 const incluir = {
   supplier: { select: { id: true, name: true } },
   lines: {
+    /**
+     * ⚠️ **EN UN ORDEN ESTABLE, y no es cosmético.** El resto del redondeo del
+     * envío va, a igualdad de valor, a la PRIMERA línea; sin `orderBy`, cuál es
+     * «la primera» lo decide Postgres y puede cambiar entre dos lecturas (la de
+     * la pantalla y la de recibir). El id (cuid) sigue el orden de carga.
+     */
+    orderBy: { id: 'asc' },
     include: {
       material: { select: { id: true, name: true } },
       printer: { select: { id: true, name: true } },
@@ -607,6 +619,12 @@ export class PurchaseInvoicesService {
         );
       }
       throw e;
+    }
+    // ⚠️ Lo pagado en la moneda entra en su columna (lo frena el schema), pero
+    // el USD que sale de él puede no entrar en la suya: a una tasa baja, un 400
+    // que lo diga y no un 500 de la base.
+    if (usd > MONTO_MAXIMO_DE_COMPRA) {
+      throw new BadRequestException(`${MENSAJE_MONTO_DEMASIADO_GRANDE} (el envío daría ${usd} USD).`);
     }
     return {
       extraCharges: usd,

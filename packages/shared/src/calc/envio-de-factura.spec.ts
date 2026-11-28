@@ -3,6 +3,7 @@ import {
   invoiceTotals,
   montoDeRecepcion,
   repartirCargo,
+  repartirCargoEntreLineas,
 } from './purchase-invoice';
 
 /**
@@ -129,5 +130,45 @@ describe('invoiceTotals con envío', () => {
     );
     expect(t.total).toBe(13);
     expect(t.deuda).toBe(13);
+  });
+});
+
+/**
+ * EL REPARTO SOBRE LAS LÍNEAS, en Decimal (revisión de la fase 3, 2026-11-28).
+ *
+ * El servidor calculaba el valor de cada línea con `cantidad × precio` en
+ * coma flotante y el motor en Decimal. Casi siempre da lo mismo, pero no en el
+ * desempate: 3 × 0,1 en flotante es 0,30000000000000004, MAYOR que 0,3, así que
+ * el resto del redondeo se iba a otra línea según quién hiciera la cuenta. Una
+ * sola función para los dos.
+ */
+describe('repartirCargoEntreLineas', () => {
+  it('3 × $0,10 vale lo mismo que 1 × $0,30: el resto va a la PRIMERA, no a la de flotante «mayor»', () => {
+    const lineas = [
+      { quantity: 1, unitPrice: 0.3 },
+      { quantity: 3, unitPrice: 0.1 },
+      { quantity: 1, unitPrice: 0.3 },
+    ];
+    expect(repartirCargoEntreLineas(lineas, 1)).toEqual([0.3334, 0.3333, 0.3333]);
+  });
+
+  it('da lo mismo que repartirCargo sobre los valores netos exactos', () => {
+    const lineas = [
+      { quantity: 2, unitPrice: 3 },
+      { quantity: 1, unitPrice: 4 },
+    ];
+    expect(repartirCargoEntreLineas(lineas, 2)).toEqual(repartirCargo([6, 4], 2));
+  });
+
+  it('cantidades o precios negativos valen 0, como en el total', () => {
+    expect(
+      repartirCargoEntreLineas(
+        [
+          { quantity: -1, unitPrice: 5 },
+          { quantity: 1, unitPrice: 5 },
+        ],
+        2,
+      ),
+    ).toEqual([0, 2]);
   });
 });

@@ -51,6 +51,8 @@ const FILAS = {
     { id: 'r2', organizationId: ORG, label: 'Binance / USDT', currencyCode: 'VES', rate: 250, createdAt: new Date('2026-11-10') },
     { id: 'r3', organizationId: OTRA, label: 'Binance / USDT', currencyCode: 'VES', rate: 999, createdAt: new Date('2026-11-11') },
     { id: 'r4', organizationId: OTRA, label: 'Solo de otra', currencyCode: 'VES', rate: 500, createdAt: new Date('2026-11-11') },
+    // Una tasa 1:1: con ella, lo pagado en la moneda pasa entero a USD y puede no entrar en la columna.
+    { id: 'r5', organizationId: ORG, label: 'Paridad', currencyCode: 'USDT', rate: 1, createdAt: new Date('2026-11-11') },
   ],
 };
 
@@ -152,9 +154,17 @@ function makePrisma(
       // ⚠️ ORDENA como la base. El correlativo pide "la de mayor `code`" con un
       // `orderBy`; un mock que lo ignorara devolvería la primera del array y el
       // test pasaría aunque el servicio pidiera el orden al revés.
-      findFirst: jest.fn(({ where, orderBy }: Consulta) =>
-        Promise.resolve(ordenar(todas.filter((f) => coincide(f, where)), orderBy)[0] ?? null),
-      ),
+      // ⚠️ Y ordena las LÍNEAS como la base: por el `orderBy` del `include`, si
+      // lo hay; si no, en el orden en que estén guardadas (que en Postgres no
+      // está garantizado). El desempate del reparto del envío depende de eso.
+      findFirst: jest.fn(({ where, orderBy, include }: Consulta & { include?: any }) => {
+        const f = ordenar(todas.filter((x) => coincide(x, where)), orderBy)[0];
+        if (!f) return Promise.resolve(null);
+        const orden = include?.lines?.orderBy;
+        return Promise.resolve(
+          orden ? { ...f, lines: ordenar((f.lines ?? []) as Record<string, unknown>[], orden) } : f,
+        );
+      }),
       findMany: jest.fn(({ where }: Consulta) =>
         Promise.resolve(todas.filter((f) => coincide(f, where))),
       ),
@@ -3286,11 +3296,12 @@ describe('PurchaseInvoicesService — fijar el envío y recibir a la vez', () =>
   /** La primera lectura devuelve una FOTO y, recién después, pasa `laOtra`. */
   const intercalar = (p: ReturnType<typeof makePrisma>, laOtra: () => void) => {
     const real = p.purchaseInvoice.findFirst.getMockImplementation()!;
-    p.purchaseInvoice.findFirst.mockImplementationOnce(async (args: Consulta) => {
-      const foto = structuredClone(await real(args));
-      laOtra();
-      return foto;
-    });
+    p.purchaseInvoice.findFirst.mockImplementationOnce(((args: Consulta) =>
+      real(args).then((leida) => {
+        const foto = structuredClone(leida);
+        laOtra();
+        return foto;
+      })) as never);
   };
 
   it('⚠️ fijar el envío cuando OTRA petición recibió después de la lectura → 409, y no escribe', async () => {
@@ -3353,4 +3364,64 @@ describe('PurchaseInvoicesService — fijar el envío y recibir a la vez', () =>
       expect(candado!.slice(1)).toEqual(expect.arrayContaining(['f1', ORG]));
     },
   );
+});
+
+/**
+ * EL REPARTO DEL ENVÍO ES DETERMINISTA (revisión de la fase 3, 2026-11-28): el
+ * resto del redondeo va a la línea de mayor valor y, a igualdad, a la PRIMERA.
+ * «La primera» tiene que ser siempre la misma —las líneas se piden ordenadas— y
+ * «mayor valor» se mide en Decimal, igual que el total de la factura.
+ */
+describe('PurchaseInvoicesService — el reparto del envío no depende del azar', () => {
+  it('⚠️ las líneas se leen en orden estable: el resto va a la misma línea aunque la base las devuelva al revés', async () => {
+    // Tres líneas de $1 con $1 de envío: 0,3333 cada una y 0,0001 de resto.
+    const lineas = ['lC', 'lB', 'lA'].map((id) => linea({ id, quantity: 1, unitPrice: 1 }));
+    const p = makePrisma({ ...FACTURA_VACIA, extraCharges: 1, lines: lineas });
+    const s = servicio(p);
+
+    const f = await s.get(ORG, 'f1');
+    expect(f.lines.map((l) => l.id)).toEqual(['lA', 'lB', 'lC']);
+
+    await s.receive(ORG, 'f1', 'lA', { quantity: 1 } as never);
+    expect(p.expense.create.mock.calls[0][0].data.amount).toBe(1.3334);
+  });
+
+  it('⚠️ 3 × $0,10 vale lo mismo que 1 × $0,30 (Decimal, como el total): el resto va a la PRIMERA', async () => {
+    const p = makePrisma({
+      ...FACTURA_VACIA,
+      extraCharges: 1,
+      lines: [
+        linea({ id: 'l1', quantity: 1, unitPrice: 0.3 }),
+        linea({ id: 'l2', quantity: 3, unitPrice: 0.1 }),
+        linea({ id: 'l3', quantity: 1, unitPrice: 0.3 }),
+      ],
+    });
+
+    await servicio(p).receive(ORG, 'f1', 'l1', { quantity: 1 } as never);
+
+    // 0,30 + 0,3334 (su parte con el resto). En flotante, 3 × 0,1 «ganaba» y l1 se llevaba 0,3333.
+    expect(p.expense.create.mock.calls[0][0].data.amount).toBe(0.6334);
+  });
+});
+
+describe('PurchaseInvoicesService — un envío que no entra en la base', () => {
+  it('lo pagado en otra moneda que da más USD de los que entran → 400 que lo dice, no un 500', async () => {
+    const p = makePrisma({ ...FACTURA_VACIA, lines: [linea({ quantity: 1, unitPrice: 10 })] });
+
+    await expect(
+      servicio(p).fijarCargo(ORG, 'f1', { extraChargesCurrencyLabel: 'Paridad', extraChargesForeign: 5_000_000_000 }),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      servicio(p).fijarCargo(ORG, 'f1', { extraChargesCurrencyLabel: 'Paridad', extraChargesForeign: 5_000_000_000 }),
+    ).rejects.toThrow(/demasiado grande/);
+    expect(p.purchaseInvoice.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('hermano: lo mismo a una tasa que lo deja dentro del tope se fija', async () => {
+    const p = makePrisma({ ...FACTURA_VACIA, lines: [linea({ quantity: 1, unitPrice: 10 })] });
+
+    await servicio(p).fijarCargo(ORG, 'f1', { extraChargesCurrencyLabel: 'Binance / USDT', extraChargesForeign: 5_000_000_000 });
+
+    expect(p.purchaseInvoice.updateMany.mock.calls[0][0].data.extraCharges).toBe(20_000_000);
+  });
 });

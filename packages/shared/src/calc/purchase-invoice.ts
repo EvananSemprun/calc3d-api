@@ -260,6 +260,29 @@ export function repartirCargo(valoresNetos: number[], cargo: number): number[] {
   return partes.map((p) => p.toNumber());
 }
 
+/**
+ * EL ENVÍO REPARTIDO SOBRE LAS LÍNEAS de una factura: `repartirCargo` sobre el
+ * valor neto de cada una, calculado en **Decimal**.
+ *
+ * ⚠️ **Es la ÚNICA cuenta del reparto**: la usan `invoiceTotals` (total y
+ * saldo), el servidor al serializar (la parte por unidad que ve la pantalla) y
+ * al recibir (el monto del gasto). Con el valor en coma flotante en un lado y
+ * en Decimal en el otro, `3 × 0,1` (0,30000000000000004) le ganaba el
+ * desempate a `1 × 0,3` y el resto del redondeo caía en líneas distintas.
+ *
+ * ⚠️ El resultado depende del ORDEN de las líneas (el desempate va a la
+ * primera): quien las lea de la base tiene que pedirlas en un orden estable.
+ */
+export function repartirCargoEntreLineas(
+  lineas: { quantity: number; unitPrice: number }[],
+  cargo: number,
+): number[] {
+  return repartirCargo(
+    lineas.map((l) => valorNetoDeLinea(l).toNumber()),
+    cargo,
+  );
+}
+
 /** La parte del envío por UNIDAD de una línea, a 4 decimales (para mostrarla). */
 export function cargoPorUnidad(cargoDeLinea: number, cantidadDeLinea: number): number {
   if (cantidadDeLinea <= 0) return 0;
@@ -380,10 +403,7 @@ export function invoiceTotals(
    */
   cargoExtra = 0,
 ): InvoiceTotals {
-  const cargos = repartirCargo(
-    lines.map((l) => valorNetoDeLinea(l).toNumber()),
-    cargoExtra,
-  );
+  const cargos = repartirCargoEntreLineas(lines, cargoExtra);
   const total = lines.reduce((s, l, i) => s.plus(dineroDeLinea(l, cargos[i])), D(0));
   const pagado = payments.reduce((s, p) => (p.voided ? s : s.plus(Math.max(p.amount, 0))), D(0));
 
