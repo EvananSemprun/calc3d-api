@@ -277,6 +277,7 @@ export class MaterialsService {
       conteos: conteosPorMover.length,
       conteosQueSeSuman: conteosPorMover.filter((c) => c.suma).length,
       precio: { antes, despues, deLaUltimaCompra },
+      paquete: null, // el filamento no se compra por paquetes
     };
     return { vista, conteosPorMover, costeosPorRenombrar };
   }

@@ -17,8 +17,22 @@ describe('ComponentsService.unir', () => {
   const insumo = (id: string, packagePrice: number, unitsPerPackage: number, org = ORG) => ({
     id, organizationId: org, name: id, packagePrice, unitsPerPackage, scope: 'PER_PIECE',
   });
-  const compra = (id: string, componentId: string, amount: number, quantity: number | null, fecha: string, org = ORG) => ({
+  /**
+   * Una compra con su ORIGEN: `quantity` cuenta unidades si entró por factura o
+   * por la importación del Excel, y paquetes si entró por Registrar compra
+   * (`MANUAL`). Por defecto, importada: así es la de «Argollas» en producción.
+   */
+  const compra = (
+    id: string,
+    componentId: string,
+    amount: number,
+    quantity: number | null,
+    fecha: string,
+    org = ORG,
+    origen: { source?: string; purchaseInvoiceLineId?: string | null } = {},
+  ) => ({
     id, organizationId: org, componentId, amount, quantity, date: D(fecha), createdAt: D(fecha), description: `compra ${id}`,
+    source: origen.source ?? 'EXCEL_IMPORT', purchaseInvoiceLineId: origen.purchaseInvoiceLineId ?? null,
   });
 
   function escenario() {
@@ -74,6 +88,72 @@ describe('ComponentsService.unir', () => {
     // Se conserva el tamaño de paquete (100): 29,08 / 100 = 0,2908 por unidad.
     expect(destino.unitsPerPackage).toBe(100);
     expect(Number(destino.packagePrice) / Number(destino.unitsPerPackage)).toBeCloseTo(0.2908, 4);
+  });
+
+  /**
+   * EL CASO REAL DE PRODUCCIÓN (28/11). «Argollas» (paquete de 25, importada:
+   * $7,27 por 25 UNIDADES) se une a «Argolla llavero» (paquete de 100, el dueño
+   * lo dejó a mano en $9,86). «Argolla llavero» tiene una compra por Registrar
+   * compra del 12/11: $9,84 por 1 PAQUETE. Tratarla como unidades daba $984.
+   */
+  describe('el costo por unidad según el origen de la compra', () => {
+    function produccion() {
+      const b = escenario();
+      b.estado().component.find((c) => c.id === 'llavero')!.packagePrice = 9.86;
+      b.estado().expense.find((e) => e.id === 'e1')!.date = D('2026-09-17');
+      b.estado().expense.push(compra('e-manual', 'llavero', 9.84, 1, '2026-11-12', ORG, { source: 'MANUAL' }));
+      return b;
+    }
+
+    it('la última es Registrar compra ($9,84 por 1 paquete de 100): el paquete queda en $9,84, NO en $984', async () => {
+      const b = produccion();
+
+      const vista = await unir(b);
+
+      expect(Number(ficha(b, 'llavero')?.packagePrice)).toBe(9.84);
+      expect(vista.precio).toEqual({ antes: 0.0986, despues: 0.0984, deLaUltimaCompra: true });
+      expect(vista.paquete).toEqual({ unidades: 100, antes: 9.86, despues: 9.84 });
+    });
+
+    it('con la C-0009 recibida (100 × $0,0986, por factura) el paquete queda en $9,86', async () => {
+      const b = produccion();
+      b.estado().expense.push(
+        compra('e-c0009', 'llavero', 9.86, 100, '2026-11-28', ORG, { source: 'MANUAL', purchaseInvoiceLineId: 'l-c0009' }),
+      );
+
+      const vista = await unir(b);
+
+      expect(Number(ficha(b, 'llavero')?.packagePrice)).toBe(9.86);
+      expect(vista.paquete).toEqual({ unidades: 100, antes: 9.86, despues: 9.86 });
+    });
+
+    it('la C-0009 SIN recibir no cuenta: una línea de factura no es una compra todavía', async () => {
+      const b = produccion();
+      b.estado().purchaseInvoiceLine.push({ id: 'l-c0009', invoiceId: 'f1', componentId: 'llavero', quantity: 100, unitPrice: 0.0986, received: 0 });
+
+      const vista = await unir(b);
+
+      expect(vista.paquete?.despues).toBe(9.84);
+    });
+
+    it('la importada, si es la última, se lee por UNIDAD aunque su ficha tenga otro paquete', async () => {
+      const b = escenario(); // solo la de «Argollas»: $7,27 por 25 unidades
+
+      const vista = await unir(b);
+
+      expect(vista.paquete).toEqual({ unidades: 100, antes: 50, despues: 29.08 });
+    });
+
+    it('una Registrar compra del ORIGEN se divide por el paquete del ORIGEN (25), no por el del destino', async () => {
+      const b = produccion();
+      b.estado().expense.push(compra('e-origen', 'argollas', 9.84, 1, '2026-11-20', ORG, { source: 'MANUAL' }));
+
+      const vista = await unir(b);
+
+      // 9,84 / 25 = 0,3936 la unidad → el paquete de 100 cuesta 39,36.
+      expect(vista.paquete?.despues).toBe(39.36);
+      expect(Number(ficha(b, 'llavero')?.packagePrice)).toBe(39.36);
+    });
   });
 
   it('el costeo de la tienda que usaba el insumo pasa a llamarse como el destino, con su costo congelado', async () => {

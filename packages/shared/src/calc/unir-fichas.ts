@@ -42,6 +42,12 @@ export interface UnionVista {
    * ficha destino conserva el suyo (`deLaUltimaCompra: false`).
    */
   precio: { antes: number; despues: number; deLaUltimaCompra: boolean };
+  /**
+   * Solo insumos (`null` en filamento): el precio del PAQUETE del destino, con
+   * sus unidades. Va además del costo por unidad para que un error de orden de
+   * magnitud ($9,84 contra $984) se vea antes de confirmar.
+   */
+  paquete: { unidades: number; antes: number; despues: number } | null;
 }
 
 /** Lo que cuesta cada unidad de un insumo. */
@@ -51,13 +57,73 @@ export function costoPorUnidadDeInsumo(packagePrice: number, unitsPerPackage: nu
 }
 
 /**
- * El precio del PAQUETE que deja una compra, conservando el costo por unidad de
- * esa compra: `monto / cantidad` por unidad, multiplicado por las unidades del
- * paquete de la ficha. Se conserva el tamaño de paquete de la ficha en vez de
- * cambiarlo, porque «unidades por paquete» es lo que el dueño ve y edita.
- * Redondea a 4 decimales: es lo que guarda la base.
+ * Una compra de insumo tal como la guarda `Expense`: lo que hace falta para
+ * saber qué cuenta su `quantity`.
  */
-export function paquetePrecioDesdeCompra(amount: number, quantity: number, unitsPerPackage: number): number {
-  if (quantity <= 0) throw new Error('La compra no tiene unidades: no hay precio por unidad que calcular');
-  return new Decimal(amount).mul(unitsPerPackage).div(quantity).toDecimalPlaces(4).toNumber();
+export interface CompraDeInsumo {
+  amount: number | string;
+  quantity: number | null;
+  /** Con línea de factura, la compra entró al RECIBIR una factura. */
+  purchaseInvoiceLineId: string | null;
+  /** `RecordSource` de Prisma. */
+  source: 'MANUAL' | 'EXCEL_IMPORT' | 'RECONCILIATION' | 'MIGRATION';
+}
+
+/**
+ * Lo que costó cada UNIDAD de una compra de insumo (28/11). ⚠️ `quantity` NO
+ * cuenta siempre lo mismo, depende de por qué puerta entró la compra:
+ *
+ * - **Recibida por factura** (`purchaseInvoiceLineId`): la línea cuenta
+ *   UNIDADES (`receive()` guarda `quantity: dto.quantity` y las fichas que nacen
+ *   ahí tienen `unitsPerPackage: 1`).
+ * - **Importada del Excel** (`EXCEL_IMPORT`): UNIDADES. `import-negocio.mjs`
+ *   guardó `quantity = cantidad` y un paquete de `cantidad` unidades.
+ * - **Registrar compra** (`MANUAL` sin factura): PAQUETES de la ficha dueña de
+ *   la compra. El panel guarda `monto / cantidad` como precio del paquete, así
+ *   que hay que dividir por `unitsPerPackageDeSuFicha`.
+ *
+ * Tratar todo como unidades dejó el paquete de 100 de «Argolla llavero» en $984
+ * con una compra de $9,84 por 1 paquete. `null` = la compra no dice cuánto costó
+ * la unidad (sin cantidad, o un origen que no es una compra): no se adivina.
+ */
+export function costoPorUnidadDeCompraDeInsumo(compra: CompraDeInsumo, unitsPerPackageDeSuFicha: number): number | null {
+  const unidad = costoPorUnidadExacto(compra, unitsPerPackageDeSuFicha);
+  return unidad === null ? null : unidad.toNumber();
+}
+
+/**
+ * El precio del PAQUETE del destino que deja una compra: su costo por unidad ×
+ * las unidades del paquete del destino. Se conserva el tamaño de paquete de la
+ * ficha en vez de cambiarlo, porque «unidades por paquete» es lo que el dueño ve
+ * y edita. Redondea a 4 decimales: es lo que guarda la base. La usan Unir y
+ * Recibir factura: una sola cuenta para la misma pregunta.
+ */
+export function paqueteDesdeCompraDeInsumo(
+  compra: CompraDeInsumo,
+  unitsPerPackageDeSuFicha: number,
+  unitsPerPackageDelDestino: number,
+): number | null {
+  const unidad = costoPorUnidadExacto(compra, unitsPerPackageDeSuFicha);
+  if (unidad === null) return null;
+  return unidad.mul(unitsPerPackageDelDestino).toDecimalPlaces(4).toNumber();
+}
+
+/** Sin redondear: el paquete se redondea una sola vez, al final. */
+function costoPorUnidadExacto(compra: CompraDeInsumo, unitsPerPackageDeSuFicha: number): Decimal | null {
+  if (compra.quantity == null || compra.quantity <= 0) return null;
+  const porCantidad = new Decimal(compra.amount).div(compra.quantity);
+  if (compra.purchaseInvoiceLineId) return porCantidad;
+  switch (compra.source) {
+    case 'EXCEL_IMPORT':
+      return porCantidad;
+    case 'MANUAL':
+      return unitsPerPackageDeSuFicha > 0 ? porCantidad.div(unitsPerPackageDeSuFicha) : null;
+    case 'RECONCILIATION':
+    case 'MIGRATION':
+      return null;
+    default: {
+      const nunca: never = compra.source;
+      return nunca;
+    }
+  }
 }

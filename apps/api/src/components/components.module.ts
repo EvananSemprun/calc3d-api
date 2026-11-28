@@ -18,7 +18,7 @@ import {
   ComponentSchema,
   UnirFichaSchema,
   costoPorUnidadDeInsumo,
-  paquetePrecioDesdeCompra,
+  paqueteDesdeCompraDeInsumo,
   type ComponentDto,
   type UnionVista,
   type UnirFichaDto,
@@ -151,7 +151,7 @@ export class ComponentsService {
       db.expense.findFirst({
         where: { organizationId, componentId: { in: [origenId, destinoId] }, quantity: { gt: 0 } },
         orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
-        select: { amount: true, quantity: true },
+        select: { amount: true, quantity: true, componentId: true, purchaseInvoiceLineId: true, source: true },
       }),
     ]);
     const productos = await db.storeProduct.findMany({ where: { organizationId }, select: { id: true, input: true } });
@@ -159,8 +159,20 @@ export class ComponentsService {
       .map((p) => ({ id: p.id, ...renombrarEnCosteo(p.input, 'insumo', origen.name, destino.name) }))
       .filter((p) => p.cambios > 0);
     const antes = costoPorUnidadDeInsumo(Number(destino.packagePrice), destino.unitsPerPackage);
-    const nuevoPaquete = ultima?.quantity
-      ? paquetePrecioDesdeCompra(Number(ultima.amount), ultima.quantity, destino.unitsPerPackage)
+    /**
+     * ⚠️ La cantidad de la compra NO cuenta siempre lo mismo (unidades si entró
+     * por factura o por el Excel, paquetes si entró por Registrar compra), y en
+     * el segundo caso son paquetes de SU ficha, que puede ser el origen o el
+     * destino con tamaños distintos. Tratar todo como unidades dejaba el paquete
+     * de 100 de «Argolla llavero» en $984 con una compra de $9,84 por 1 paquete.
+     */
+    const suFicha = ultima?.componentId === origen.id ? origen : destino;
+    const nuevoPaquete = ultima
+      ? paqueteDesdeCompraDeInsumo(
+          { ...ultima, amount: Number(ultima.amount) },
+          suFicha.unitsPerPackage,
+          destino.unitsPerPackage,
+        )
       : null;
     const despues = nuevoPaquete === null ? antes : costoPorUnidadDeInsumo(nuevoPaquete, destino.unitsPerPackage);
     const vista: UnionVista = {
@@ -172,6 +184,11 @@ export class ComponentsService {
       conteos: 0,
       conteosQueSeSuman: 0,
       precio: { antes, despues, deLaUltimaCompra: nuevoPaquete !== null },
+      paquete: {
+        unidades: destino.unitsPerPackage,
+        antes: Number(destino.packagePrice),
+        despues: nuevoPaquete ?? Number(destino.packagePrice),
+      },
     };
     return { vista, nuevoPaquete, costeosPorRenombrar };
   }

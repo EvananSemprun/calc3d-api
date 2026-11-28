@@ -559,6 +559,7 @@ describe('MaterialsService.unir', () => {
         conteosQueSeSuman: 1,
         productos: 1,
         precio: { antes: 25, despues: 22, deLaUltimaCompra: true },
+        paquete: null,
       });
       expect(b.escrituras).toEqual([]);
     });
