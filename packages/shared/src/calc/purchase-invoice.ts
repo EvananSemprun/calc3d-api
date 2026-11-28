@@ -12,8 +12,99 @@
  * contraparte.
  */
 import Decimal from 'decimal.js';
-import { D, toCents } from './money';
+import { D, toCents, toMoney } from './money';
 import { daysBetween, isCalendarDay } from './stock';
+
+// ----- Descuento por línea (fase 3, tarea 5, 2026-11-28) -----
+
+/**
+ * CÓMO SE DICE EL DESCUENTO de una línea: en dólares por unidad o en
+ * porcentaje. Es el selector «$ / %» del formulario.
+ *
+ * ⚠️ **El porcentaje va en PUNTOS (20 = 20 %), no en fracción.** El resto del
+ * motor usa fracciones (0,08 = 8 %), pero este valor comparte columna con el
+ * descuento en dólares (`discountValue`) y es lo que el dueño escribe tal cual
+ * lo dice la factura: «20 %». El contrato lo acota a [0, 100].
+ */
+export const TIPOS_DE_DESCUENTO = ['AMOUNT', 'PERCENT'] as const;
+export type TipoDeDescuento = (typeof TIPOS_DE_DESCUENTO)[number];
+
+/**
+ * EL NETO por unidad: precio de lista − descuento, redondeado a 4 decimales
+ * (la precisión de `unitPrice`, `Decimal(12,4)`).
+ *
+ * ⚠️ **No recorta en 0.** Un descuento mayor que el precio da un neto negativo
+ * a propósito: quien decide que eso no entra es el contrato (400), y un
+ * recorte silencioso acá convertiría un error de dedo en un regalo.
+ */
+export function precioNetoConDescuento(
+  precioDeLista: number,
+  tipo: TipoDeDescuento,
+  valor: number,
+): number {
+  const lista = D(precioDeLista);
+  switch (tipo) {
+    case 'AMOUNT':
+      return toMoney(lista.minus(valor));
+    case 'PERCENT':
+      return toMoney(lista.times(D(100).minus(valor)).div(100));
+    default: {
+      const nunca: never = tipo;
+      throw new Error(`Tipo de descuento desconocido: ${String(nunca)}`);
+    }
+  }
+}
+
+/** Lo que llega en la línea: el precio de siempre, o la lista con su descuento. */
+export interface PrecioDeLineaEntrada {
+  unitPrice?: number | null;
+  listPrice?: number | null;
+  discountType?: TipoDeDescuento | null;
+  discountValue?: number | null;
+}
+
+/** Lo que se GUARDA en la línea. `unitPrice` es siempre el NETO. */
+export interface PrecioDeLinea {
+  unitPrice: number;
+  listPrice: number | null;
+  discountType: TipoDeDescuento | null;
+  discountValue: number | null;
+}
+
+/**
+ * EL PRECIO QUE SE GUARDA en una línea de factura de compra.
+ *
+ * ⚠️ **`unitPrice` es el NETO**, y es lo que ya consumían el total, la
+ * recepción y el precio del inventario: así nada de lo que existía cambió de
+ * significado. Lista y descuento se guardan al lado solo para mostrarlos.
+ *
+ * ⚠️ **Con precio de lista, el `unitPrice` del cliente se IGNORA**: el neto lo
+ * calcula el servidor. Si se aceptara, cualquiera cargaría «lista $25, −$5» y
+ * un neto de $1, y la mercadería entraría al inventario a $1 diciendo otra
+ * cosa en pantalla.
+ *
+ * Sin descuento (o con un descuento de 0) los tres van en `null`: una lista
+ * sin descuento ES el precio de la línea, y guardarlo dos veces sería una
+ * segunda verdad sobre el mismo número.
+ */
+export function precioDeLineaDeCompra(l: PrecioDeLineaEntrada): PrecioDeLinea {
+  const sinDescuento = (unitPrice: number): PrecioDeLinea => ({
+    unitPrice,
+    listPrice: null,
+    discountType: null,
+    discountValue: null,
+  });
+  if (l.listPrice == null) return sinDescuento(l.unitPrice ?? 0);
+  if (l.discountType == null || l.discountValue == null || l.discountValue === 0) {
+    return sinDescuento(l.listPrice);
+  }
+  return {
+    unitPrice: precioNetoConDescuento(l.listPrice, l.discountType, l.discountValue),
+    listPrice: l.listPrice,
+    discountType: l.discountType,
+    discountValue: l.discountValue,
+  };
+}
 
 /**
  * UNA RECEPCIÓN: cuántos llegaron y **a cuánto salieron de verdad**.

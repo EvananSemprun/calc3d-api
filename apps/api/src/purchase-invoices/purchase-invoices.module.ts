@@ -34,6 +34,7 @@ import {
   type FacturaConSaldoAFavor,
   type MotivoDeRechazo,
   paqueteDesdeCompraDeInsumo,
+  precioDeLineaDeCompra,
 } from '@calc3d/shared';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
@@ -134,7 +135,12 @@ export class PurchaseInvoicesService {
       nuevoTipoFilamento: l.nuevoTipoFilamento,
       nuevoColor: l.nuevoColor,
       quantity: l.quantity,
+      /** El NETO por unidad: lo que cuesta y lo que entra al inventario. */
       unitPrice: n(l.unitPrice),
+      /** Lista y descuento, solo para mostrarlos (`null` = sin descuento). */
+      listPrice: l.listPrice == null ? null : n(l.listPrice),
+      discountType: l.discountType ?? null,
+      discountValue: l.discountValue == null ? null : n(l.discountValue),
       /** Recarga o con carrete, como lo dijo el proveedor. */
       isRefill: l.isRefill,
       received: l.received,
@@ -332,7 +338,11 @@ export class PurchaseInvoicesService {
       nuevoTipoFilamento: l.nuevoTipoFilamento || null,
       nuevoColor: l.nuevoColor || null,
       quantity: l.quantity,
-      unitPrice: l.unitPrice,
+      // ⚠️ EL NETO LO CALCULA EL SERVIDOR: con precio de lista, el `unitPrice`
+      // que mande el cliente se ignora (regla anti-exploit del precio del lado
+      // del cliente). Sin descuento, los tres van en null y el precio es el de
+      // siempre.
+      ...precioDeLineaDeCompra(l),
       // ⚠️ `?? null` y no `|| null`: `false` ("con carrete") es un dato tan
       // verdadero como `true`, y con `||` se guardaría como "no se registró".
       isRefill: l.isRefill ?? null,

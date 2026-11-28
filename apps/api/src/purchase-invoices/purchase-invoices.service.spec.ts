@@ -2891,3 +2891,107 @@ describe('PurchaseInvoicesService — la última compra de un insumo, según la 
     expect(paqueteFijado(p)).toEqual([{ where: { id: 'ins-mio', organizationId: ORG }, data: { packagePrice: 9.86 } }]);
   });
 });
+
+/**
+ * DESCUENTO POR LÍNEA (fase 3, tarea 5, 2026-11-28). Los números del dueño: un
+ * rollo de $25 con $5 de descuento cuesta $20 y entra al inventario a $20; lo
+ * mismo con 20 %.
+ *
+ * ⚠️ **El neto lo calcula el SERVIDOR.** Es la regla anti-exploit del precio
+ * del lado del cliente: un `unitPrice` mandado junto al descuento se ignora.
+ */
+describe('PurchaseInvoicesService — descuento por línea', () => {
+  const lineaCreada = (p: ReturnType<typeof makePrisma>) =>
+    p.purchaseInvoice.create.mock.calls[0][0].data.lines.create[0];
+
+  it('$25 con $5 de descuento → la línea se guarda a $20, con la lista y el descuento al lado', async () => {
+    const p = makePrisma();
+    await servicio(p).create(ORG, {
+      date: '2026-11-28',
+      lines: [{ materialId: 'mat-mio', quantity: 1, listPrice: 25, discountType: 'AMOUNT', discountValue: 5 }],
+    } as never);
+
+    expect(lineaCreada(p)).toMatchObject({
+      unitPrice: 20,
+      listPrice: 25,
+      discountType: 'AMOUNT',
+      discountValue: 5,
+    });
+  });
+
+  it('20 % sobre $25 → $20', async () => {
+    const p = makePrisma();
+    await servicio(p).create(ORG, {
+      date: '2026-11-28',
+      lines: [{ materialId: 'mat-mio', quantity: 1, listPrice: 25, discountType: 'PERCENT', discountValue: 20 }],
+    } as never);
+
+    expect(lineaCreada(p).unitPrice).toBe(20);
+  });
+
+  it('⚠️ un unitPrice FALSO mandado con el descuento se ignora (pasando por el pipe real)', async () => {
+    const p = makePrisma();
+    const dto = PurchaseInvoiceUpsertSchema.parse({
+      date: '2026-11-28',
+      lines: [
+        { materialId: 'mat-mio', quantity: 1, unitPrice: 1, listPrice: 25, discountType: 'AMOUNT', discountValue: 5 },
+      ],
+    });
+    const f = await servicio(p).create(ORG, dto);
+
+    expect(lineaCreada(p).unitPrice).toBe(20);
+    expect(f.total).toBe(20); // y no $1
+  });
+
+  it('al corregir también lo calcula el servidor', async () => {
+    const p = makePrisma({ ...FACTURA_VACIA, lines: [linea({ received: 0 })] });
+    await servicio(p).update(ORG, 'f1', {
+      date: '2026-11-28',
+      lines: [
+        { materialId: 'mat-mio', quantity: 1, unitPrice: 1, listPrice: 25, discountType: 'PERCENT', discountValue: 20 },
+      ],
+    } as never);
+
+    expect((p.purchaseInvoice.update.mock.calls[0] as unknown as [{ data: any }])[0].data.lines.create[0]).toMatchObject({
+      unitPrice: 20,
+      listPrice: 25,
+    });
+  });
+
+  it('una línea sin descuento sigue como siempre: los tres en null', async () => {
+    const p = makePrisma();
+    await servicio(p).create(ORG, ALTA as never);
+
+    expect(lineaCreada(p)).toMatchObject({
+      unitPrice: 25,
+      listPrice: null,
+      discountType: null,
+      discountValue: null,
+    });
+  });
+
+  it('recibir la línea con descuento: el gasto (lo que entra al inventario) es $20, no $25', async () => {
+    const p = makePrisma({
+      ...FACTURA_VACIA,
+      lines: [linea({ quantity: 1, unitPrice: 20, listPrice: 25, discountType: 'AMOUNT', discountValue: 5 })],
+    });
+    const exp = expensesFalso();
+
+    await servicio(p, exp).receive(ORG, 'f1', 'l1', { quantity: 1 } as never);
+
+    expect(p.expense.create.mock.calls[0][0].data.amount).toBe(20);
+    expect(exp.recalcularPrecioDelRollo).toHaveBeenCalledWith(ORG, 'mat-mio');
+  });
+
+  it('la pantalla recibe lista, descuento y neto de cada línea', async () => {
+    const p = makePrisma({
+      ...FACTURA_VACIA,
+      lines: [linea({ quantity: 1, unitPrice: 20, listPrice: 25, discountType: 'PERCENT', discountValue: 20 })],
+    });
+
+    const f = await servicio(p).get(ORG, 'f1');
+
+    expect(f.lines[0]).toMatchObject({ unitPrice: 20, listPrice: 25, discountType: 'PERCENT', discountValue: 20 });
+    expect(f.total).toBe(20);
+  });
+});

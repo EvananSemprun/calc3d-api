@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { OBLIGATION_SOURCES } from '../calc/obligations';
 import { GROWTH_LEVELS, type GrowthLevel } from '../calc/goal';
 import { isCalendarDay } from '../calc/stock';
+import { TIPOS_DE_DESCUENTO, precioNetoConDescuento } from '../calc/purchase-invoice';
 
 /**
  * Si un componente del CATÁLOGO se usa por pieza o una sola vez por pedido.
@@ -1139,7 +1140,22 @@ export const PurchaseInvoiceLineSchema = z
     nuevoTipoFilamento: z.string().trim().min(1).optional().nullable(),
     nuevoColor: z.string().trim().min(1).optional().nullable(),
     quantity: z.number().int().positive('Pide al menos uno'),
-    unitPrice: z.number().min(0, 'El precio no puede ser negativo'),
+    /**
+     * El precio NETO por unidad, cuando no hay descuento.
+     *
+     * ⚠️ **Con `listPrice` este campo se IGNORA**: el neto lo calcula el
+     * servidor (`precioDeLineaDeCompra`). Es opcional solo por eso; sin precio
+     * de lista sigue siendo obligatorio (ver el `refine` de abajo).
+     */
+    unitPrice: z.number().min(0, 'El precio no puede ser negativo').optional(),
+    /**
+     * DESCUENTO POR LÍNEA (fase 3, 2026-11-28): el precio de LISTA por unidad y
+     * el descuento, en dólares (`AMOUNT`) o en porcentaje (`PERCENT`, en puntos:
+     * 20 = 20 %). Lo que cuesta y lo que entra al inventario es el NETO.
+     */
+    listPrice: z.number().min(0, 'El precio de lista no puede ser negativo').optional().nullable(),
+    discountType: z.enum(TIPOS_DE_DESCUENTO).optional().nullable(),
+    discountValue: z.number().min(0, 'El descuento no puede ser negativo').optional().nullable(),
     /**
      * RECARGA (sin carrete) o rollo CON CARRETE, dicho por el proveedor.
      *
@@ -1182,7 +1198,47 @@ export const PurchaseInvoiceLineSchema = z
   .refine(
     (l) => !!l.nombreNuevo || (!l.nuevaMarca && !l.nuevoTipoFilamento && !l.nuevoColor),
     'La marca, el tipo y el color describen la ficha que nace: en una línea del catálogo no van',
-  );
+  )
+  /**
+   * EL PRECIO Y SU DESCUENTO. Cada regla con su mensaje, porque cada una dice
+   * qué corregir:
+   * - hace falta un precio (el de siempre o el de lista);
+   * - tipo y valor del descuento van juntos, y solo con precio de lista;
+   * - un porcentaje no pasa de 100;
+   * - ⚠️ el NETO no puede ser negativo: un descuento en $ mayor que el precio
+   *   es un error de dedo, y dejarlo pasar restaría del total de la factura.
+   */
+  .superRefine((l, ctx) => {
+    const problema = (path: string, message: string) =>
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
+
+    if (l.listPrice == null && l.unitPrice == null) {
+      problema('unitPrice', 'Falta el precio por unidad');
+      return;
+    }
+    const conTipo = l.discountType != null;
+    const conValor = l.discountValue != null;
+    if (conTipo !== conValor) {
+      problema(
+        conTipo ? 'discountValue' : 'discountType',
+        'El descuento lleva las dos cosas: si es en $ o en %, y cuánto',
+      );
+      return;
+    }
+    if (!conTipo) return;
+    if (l.listPrice == null) {
+      problema('listPrice', 'Para descontar hace falta el precio de lista: el descuento se aplica sobre él');
+      return;
+    }
+    if (l.discountValue! < 0) return; // ya lo dice el `min(0)` del campo
+    if (l.discountType === 'PERCENT' && l.discountValue! > 100) {
+      problema('discountValue', 'Un descuento no puede ser de más de 100 %');
+      return;
+    }
+    if (precioNetoConDescuento(l.listPrice, l.discountType!, l.discountValue!) < 0) {
+      problema('discountValue', 'El descuento es mayor que el precio de lista: la línea quedaría en negativo');
+    }
+  });
 export type PurchaseInvoiceLineDto = z.infer<typeof PurchaseInvoiceLineSchema>;
 
 export const PurchaseInvoiceUpsertSchema = z.object({

@@ -427,3 +427,97 @@ describe('PurchaseInvoicePaymentSchema: el abono en otra moneda', () => {
     ).toBe(false);
   });
 });
+
+/**
+ * DESCUENTO POR LÍNEA (fase 3, tarea 5): lo que el contrato deja pasar y lo
+ * que rechaza. El NETO no lo valida el cliente: lo calcula el servidor, y un
+ * neto negativo no entra.
+ */
+describe('PurchaseInvoiceLineSchema: el descuento', () => {
+  const base = { materialId: 'mat', quantity: 1 };
+
+  it('precio de lista + $5 de descuento → se acepta sin unitPrice', () => {
+    expect(
+      PurchaseInvoiceLineSchema.safeParse({ ...base, listPrice: 25, discountType: 'AMOUNT', discountValue: 5 })
+        .success,
+    ).toBe(true);
+  });
+
+  it('20 % → se acepta', () => {
+    expect(
+      PurchaseInvoiceLineSchema.safeParse({ ...base, listPrice: 25, discountType: 'PERCENT', discountValue: 20 })
+        .success,
+    ).toBe(true);
+  });
+
+  it('un descuento NEGATIVO → se rechaza', () => {
+    const r = PurchaseInvoiceLineSchema.safeParse({
+      ...base,
+      listPrice: 25,
+      discountType: 'AMOUNT',
+      discountValue: -5,
+    });
+    expect(r.success).toBe(false);
+    if (r.success) return;
+    expect(r.error.issues.map((i) => i.message).join(' | ')).toMatch(/descuento no puede ser negativo/i);
+  });
+
+  it('un porcentaje mayor que 100 → se rechaza', () => {
+    const r = PurchaseInvoiceLineSchema.safeParse({
+      ...base,
+      listPrice: 25,
+      discountType: 'PERCENT',
+      discountValue: 120,
+    });
+    expect(r.success).toBe(false);
+    if (r.success) return;
+    expect(r.error.issues.map((i) => i.message).join(' | ')).toMatch(/más de 100 ?%/i);
+  });
+
+  it('…y 100 % exacto sí entra (un regalo)', () => {
+    expect(
+      PurchaseInvoiceLineSchema.safeParse({ ...base, listPrice: 25, discountType: 'PERCENT', discountValue: 100 })
+        .success,
+    ).toBe(true);
+  });
+
+  it('un descuento en $ mayor que el precio (neto negativo) → se rechaza', () => {
+    const r = PurchaseInvoiceLineSchema.safeParse({
+      ...base,
+      listPrice: 25,
+      discountType: 'AMOUNT',
+      discountValue: 30,
+    });
+    expect(r.success).toBe(false);
+    if (r.success) return;
+    expect(r.error.issues.map((i) => i.message).join(' | ')).toMatch(/mayor que el precio/i);
+  });
+
+  it('…y uno igual al precio sí entra (neto 0)', () => {
+    expect(
+      PurchaseInvoiceLineSchema.safeParse({ ...base, listPrice: 25, discountType: 'AMOUNT', discountValue: 25 })
+        .success,
+    ).toBe(true);
+  });
+
+  it('un tipo de descuento sin valor → se rechaza', () => {
+    expect(
+      PurchaseInvoiceLineSchema.safeParse({ ...base, listPrice: 25, discountType: 'AMOUNT' }).success,
+    ).toBe(false);
+  });
+
+  it('un descuento sin precio de lista → se rechaza: no hay sobre qué descontar', () => {
+    expect(
+      PurchaseInvoiceLineSchema.safeParse({ ...base, unitPrice: 25, discountType: 'AMOUNT', discountValue: 5 })
+        .success,
+    ).toBe(false);
+  });
+
+  it('sin precio de lista NI unitPrice → se rechaza', () => {
+    expect(PurchaseInvoiceLineSchema.safeParse({ ...base }).success).toBe(false);
+  });
+
+  it('una línea vieja (solo unitPrice) sigue entrando igual', () => {
+    expect(PurchaseInvoiceLineSchema.safeParse({ ...base, unitPrice: 7 }).success).toBe(true);
+  });
+});

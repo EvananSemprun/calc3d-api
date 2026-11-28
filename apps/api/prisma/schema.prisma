@@ -1639,6 +1639,12 @@ model PurchaseInvoice {
 }
 
 /// Qué ficha nace al recibir una línea que pide algo que no está en el catálogo.
+/// Cómo se dice el descuento de una línea de compra: en $ por unidad o en %.
+enum PurchaseLineDiscountType {
+  AMOUNT
+  PERCENT
+}
+
 enum PurchaseLineNuevoTipo {
   MATERIAL
   PRINTER
@@ -1691,7 +1697,18 @@ model PurchaseInvoiceLine {
   nuevoColor         String?
 
   quantity  Int
+  /// El precio NETO por unidad: lo que cuesta, lo que suma el total y lo que
+  /// entra al inventario. Con descuento lo calcula el SERVIDOR (lista − descuento);
+  /// el que mande el cliente se ignora.
   unitPrice Decimal @db.Decimal(12, 4)
+
+  /// DESCUENTO POR LÍNEA (2026-11-28, fase 3). El precio de LISTA por unidad y
+  /// el descuento, guardados solo para mostrarlos: el número que manda es
+  /// `unitPrice`. Los tres en `null` = sin descuento (toda línea anterior).
+  /// ⚠️ Con `PERCENT`, `discountValue` va en PUNTOS (20 = 20 %), no en fracción.
+  listPrice     Decimal?                  @db.Decimal(12, 4)
+  discountType  PurchaseLineDiscountType?
+  discountValue Decimal?                  @db.Decimal(12, 4)
 
   /// RECARGA (sin carrete) o rollo CON CARRETE, **dicho por el proveedor**.
   ///
