@@ -162,6 +162,13 @@ en el repo web: se sobrescribe al sincronizar.
       organizaciones); se edita como `businessName` dentro de `PATCH /settings`, que
       lo separa del resto del DTO antes de tocar la tabla `Settings`.
     - Calendario mensual UTC por `deliveryDate`, coloreado por estado.
+  - **TEXTO DE PROMOCIÓN POR PRODUCTO (2026-11-29, shared 0.108.0, migración
+    `20261129100000_texto_de_promocion`, aditiva)** — `StoreProduct.promoText`
+    (máx. 2000) con datos `{nombre}` `{precio}` `{tramos}` `{enlace}` que rellena
+    `rellenarTextoPromo` de `shared` al copiar (el panel; el servidor solo lo
+    guarda). ⚠️ **Es PRIVADO**: no está en la lista blanca de
+    `store-public.service.ts` y tres tests fallan si alguien lo agrega. Spec:
+    `docs/superpowers/specs/2026-11-29-texto-de-promocion-design.md`.
   - **ENCARGOS DESDE PRODUCTOS (2026-11-28, shared 0.107.0, sin migración)** —
     una línea de encargo puede salir de una ficha de la tienda. Spec:
     `docs/superpowers/specs/2026-11-28-encargos-desde-productos-design.md`.
