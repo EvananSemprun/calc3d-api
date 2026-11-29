@@ -7,6 +7,7 @@ import {
   breakEvenLevels,
   fixedCostsTotal,
   businessDateKey,
+  descripcionDeLinea,
   groupPurchases,
   monthlyLoanPayments,
   orderBalance,
@@ -256,7 +257,7 @@ export class ReportsService {
         orderBalance(lines, p.payments.map((x) => Number(x.amount))),
         p.printer?.name ?? '',
         p.reprints ?? '',
-        lines.map((l) => `${l.quantity}× ${l.description}`).join(' · '),
+        lines.map((l) => `${l.quantity}× ${descripcionDeLinea(l)}`).join(' · '),
       ]);
     }
     totalizar(hPedidos, 6, 7, 8);

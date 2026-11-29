@@ -259,14 +259,14 @@ describe('Excel — la hoja Resumen no rehace el resultado', () => {
     isInvestment, campaignId: null, material: null, printer: null, component: null, campaign: null, counterparty: null,
   });
 
-  const montar = (filamentoEnEstante: number, servicioDelResultado?: unknown, recoveryReal = false) => {
+  const montar = (filamentoEnEstante: number, servicioDelResultado?: unknown, recoveryReal = false, pedidos?: unknown[]) => {
     const tabla = (rows: unknown[]) => ({ findMany: jest.fn().mockResolvedValue(rows), findFirst: jest.fn().mockResolvedValue(null) });
     const prisma = {
       organization: { findFirst: jest.fn().mockResolvedValue({ name: 'Banano Lab' }) },
       settings: { findFirst: jest.fn().mockResolvedValue(null) },
       sale: tabla([{ id: 's1', date: new Date('2026-09-01T00:00:00Z'), kind: 'COUNTER', amount: '1000', note: null, client: null }]),
       payment: tabla([{ amount: '300' }]),
-      order: tabla([pedido(1, 'DELIVERED', 800, [300]), pedido(2, 'QUOTED', 500, []), pedido(3, 'CANCELLED', 400, [])]),
+      order: tabla(pedidos ?? [pedido(1, 'DELIVERED', 800, [300]), pedido(2, 'QUOTED', 500, []), pedido(3, 'CANCELLED', 400, [])]),
       // Honra el filtro de inversión, como la base: sin él el servicio vería los 500 del equipo como gasto.
       expense: {
         findMany: jest.fn(async (q?: { where?: { isInvestment?: boolean } }) =>
@@ -363,6 +363,28 @@ describe('Excel — la hoja Resumen no rehace el resultado', () => {
 
     expect(hoja['Filamento comprado que sigue en el estante']).toBe(70);
     expect(hoja['Gastos operativos (el filamento, cuando se compra)']).toBe(-260);
+  });
+
+  it('la hoja Encargos lleva las opciones y la nota de la línea; una línea vieja queda igual', async () => {
+    const conLineas = {
+      ...pedido(1, 'DELIVERED', 0, []),
+      lines: [
+        {
+          description: 'Llaveros personalizados', quantity: 10, unit: 'u', unitPrice: 2,
+          options: [{ grupo: 'Modelo', valor: 'Ficha de póker' }], customNote: 'THE MONEY BAG',
+        },
+        { description: 'Llaveros de Copa del Mundial', quantity: 200, unit: 'u', unitPrice: 1.85 },
+      ],
+    };
+    const { service } = montar(0, undefined, false, [conLineas]);
+    const wb = await service.workbook('org-A');
+    const textos: string[] = [];
+    wb.getWorksheet('Encargos')!.eachRow((r: { values: unknown }) => {
+      for (const v of (r.values as unknown[]).slice(1)) if (typeof v === 'string') textos.push(v);
+    });
+    expect(textos).toContain(
+      '10× Llaveros personalizados · Ficha de póker · "THE MONEY BAG" · 200× Llaveros de Copa del Mundial',
+    );
   });
 
   it('los ingresos se desglosan en ventas + abonos cobrados y cuadran con el total', async () => {
