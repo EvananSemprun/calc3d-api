@@ -162,6 +162,40 @@ en el repo web: se sobrescribe al sincronizar.
       organizaciones); se edita como `businessName` dentro de `PATCH /settings`, que
       lo separa del resto del DTO antes de tocar la tabla `Settings`.
     - Calendario mensual UTC por `deliveryDate`, coloreado por estado.
+  - **ENCARGOS DESDE PRODUCTOS (2026-11-28, shared 0.107.0, sin migración)** —
+    una línea de encargo puede salir de una ficha de la tienda. Spec:
+    `docs/superpowers/specs/2026-11-28-encargos-desde-productos-design.md`.
+    - **La línea ganó campos opcionales** en `OrderLineSchema` (`Order.lines` es
+      JSON): `productId`, `options` (**arreglo** `{grupo, valor}[]`, no objeto:
+      JSONB no conserva el orden de las claves), `customNote`, `priceMode`
+      (`SUGERIDO`/`ESPECIAL`; ausente = línea vieja, nadie la recalcula) y
+      `unitCost`. ⚠️ Un campo nuevo de la línea que no se declare en el schema se
+      **descarta en silencio** en el pipe: lo fija `orders/linea-de-producto.audit.spec.ts`.
+    - **La regla del precio vive en `shared`** (`calc/encargo-desde-producto.ts`):
+      el tramo se calcula con la **suma de todas las líneas del mismo producto**
+      (las `ESPECIAL` cuentan para la suma pero conservan su precio), reusando
+      `precioConTramos` y `tramoAplicable` (`calc/store-pricing.ts`, la ÚNICA
+      selección de tramo). ⚠️ **La tienda pública NO suma**: calcula línea por
+      línea (decisión del dueño); el mismo pedido puede costar distinto según
+      entre por la tienda o lo cargue él.
+    - **El servidor NO valida el precio** (el panel es de un solo dueño); valida
+      que el producto sea de la organización (IDOR, con hermano alcanzable) y que
+      cada grupo/valor exista (desconocido → 400, nunca se ignora), y **congela el
+      costo**: `unitCost` **AUSENTE** → `recost.costNow` (ficha sin costeo →
+      `null`); `null` o número → se conserva. ⚠️ `null` NO es «falta congelar»: es
+      «no tenía costeo al tomar el encargo».
+    - En `update`, una línea **igual** a una guardada (mismo `productId` + mismas
+      `options`) **no se revalida**: una ficha borrada o una opción renombrada no
+      puede dejar un encargo viejo imposible de editar. ⚠️ El panel tiene que
+      devolver su `unitCost` intacto o se pierde.
+    - **Una sola descripción**: `descripcionDeLinea` (nombre · opciones ·
+      "nota") la usan la nota de entrega, la cotización, la hoja Encargos del
+      Excel y, en el panel, el detalle y el WhatsApp. `toOrderLines` de la bandeja
+      se queda con su texto propio (la tienda no cambia).
+    - Al **editar**, el panel recalcula solo los productos **tocados** y, si la
+      FICHA cambió de precio, pregunta «Mantener / Aplicar» (`cambiosDeFicha`:
+      aplica la ficha de hoy a la cantidad ORIGINAL con las opciones ORIGINALES).
+      Ver el `CLAUDE.md` del panel.
   - **Pedidos avanzado (Fase 3C)**: **cuentas por cobrar** (pedidos con saldo>0 por
     antigüedad). **WhatsApp-out** (botón `wa.me` con resumen; teléfono 0→58).
     **Editar líneas** del pedido. **Abonos→dashboard**: `GET /orders/payments?from&to`
