@@ -907,6 +907,10 @@ model StoreProduct {
   material    String?
   /// Insignia de esquina de la tarjeta ("Nuevo", "Mas vendido"). Texto libre.
   badge       String?
+  /// Texto de promoción para copiar a redes (PRIVADO: solo el panel lo ve;
+  /// store-public lo arma a mano y NUNCA lo incluye). Los datos que cambian
+  /// (precio, tiempo) se rellenan solos en el panel con marcadores.
+  promoText   String?
   /// Si el cliente puede pedirlo con su nombre, logo o forma.
   custom      Boolean   @default(false)
   /// Ficha tecnica libre: [{ label, value }]. Un JSON en vez de una columna por

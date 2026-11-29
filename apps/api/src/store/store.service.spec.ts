@@ -472,3 +472,40 @@ describe('fecha de la primera publicación', () => {
     expect(prisma.storeProduct.update.mock.calls[0][0].data.publishedAt).toBeUndefined();
   });
 });
+
+describe('texto de promoción (privado, del panel)', () => {
+  const TEXTO = '🔥 Llavero del Mundial, $3,50. Pídelo por WhatsApp.';
+
+  it('al crear la ficha guarda el texto', async () => {
+    const { prisma, service } = makeDeps();
+    await service.create(ORG, { ...BASE, name: 'Llavero', priceUsd: 3.5, promoText: TEXTO });
+    expect(prisma.storeProduct.create.mock.calls[0][0].data.promoText).toBe(TEXTO);
+  });
+
+  it('al crear sin texto queda en null', async () => {
+    const { prisma, service } = makeDeps();
+    await service.create(ORG, { ...BASE, name: 'Llavero', priceUsd: 3.5 });
+    expect(prisma.storeProduct.create.mock.calls[0][0].data.promoText).toBeNull();
+  });
+
+  it('al actualizar guarda el texto, y null lo borra', async () => {
+    const { prisma, service } = makeDeps();
+    await service.update(ORG, 'sp1', { ...BASE, name: 'Llavero', priceUsd: 10, promoText: TEXTO });
+    expect(prisma.storeProduct.update.mock.calls[0][0].data.promoText).toBe(TEXTO);
+    await service.update(ORG, 'sp1', { ...BASE, name: 'Llavero', priceUsd: 10, promoText: null });
+    expect(prisma.storeProduct.update.mock.calls[1][0].data.promoText).toBeNull();
+  });
+
+  it('actualizar sin mandar el texto NO lo toca', async () => {
+    const { prisma, service } = makeDeps();
+    await service.update(ORG, 'sp1', { ...BASE, name: 'Llavero', priceUsd: 10 });
+    expect(prisma.storeProduct.update.mock.calls[0][0].data).not.toHaveProperty('promoText');
+  });
+
+  it('GET /store/products/:id lo devuelve', async () => {
+    const { prisma, service } = makeDeps();
+    prisma.storeProduct.findFirst.mockResolvedValue({ ...FICHA, promoText: TEXTO } as never);
+    const ficha = await service.get(ORG, 'sp1');
+    expect(ficha.promoText).toBe(TEXTO);
+  });
+});

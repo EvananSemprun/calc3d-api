@@ -1053,3 +1053,30 @@ describe('Página de una colección (/coleccion/<slug>/)', () => {
     expect(colecciones[0].verTodo).toEqual({ tipo: 'NONE', valor: null });
   });
 });
+
+describe('texto de promoción: PRIVADO, nunca sale por la API pública', () => {
+  const CON_TEXTO = { ...PRODUCTO, promoText: '🔥 Texto interno para copiar en redes' };
+
+  it('el listado (tarjeta) no trae promoText aunque la fila lo tenga', async () => {
+    const { service } = makeService({ findMany: jest.fn().mockResolvedValue([CON_TEXTO]) });
+    const { products } = await service.list();
+    expect(products).toHaveLength(1);
+    expect(Object.keys(products[0])).not.toContain('promoText');
+    expect(JSON.stringify(products)).not.toContain('Texto interno');
+  });
+
+  it('el listado completo (detail=full) no trae promoText', async () => {
+    const { service } = makeService({ findMany: jest.fn().mockResolvedValue([CON_TEXTO]) });
+    const { products } = await service.list(undefined, 'full');
+    expect(products).toHaveLength(1);
+    expect(Object.keys(products[0])).not.toContain('promoText');
+    expect(JSON.stringify(products)).not.toContain('Texto interno');
+  });
+
+  it('la ficha individual no trae promoText', async () => {
+    const { service } = makeService({ findFirst: jest.fn().mockResolvedValue(CON_TEXTO) });
+    const ficha = await service.bySlug('llavero-mundial');
+    expect(Object.keys(ficha)).not.toContain('promoText');
+    expect(JSON.stringify(ficha)).not.toContain('Texto interno');
+  });
+});
