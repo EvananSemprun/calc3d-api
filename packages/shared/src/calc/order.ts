@@ -2,11 +2,19 @@ import Decimal from 'decimal.js';
 import { D, toMoney } from './money';
 
 /** Una línea de pedido: descripción + cantidad × precio unitario. */
+export type PriceMode = 'SUGERIDO' | 'ESPECIAL';
+export type OrderLineOption = { grupo: string; valor: string };
+
 export interface OrderLine {
   description: string;
   quantity: number;
   unit?: string;
   unitPrice: number;
+  productId?: string | null;
+  options?: OrderLineOption[];
+  customNote?: string | null;
+  priceMode?: PriceMode;
+  unitCost?: number | null;
 }
 
 /** Total del pedido: suma de cantidad × precio unitario de cada línea. */

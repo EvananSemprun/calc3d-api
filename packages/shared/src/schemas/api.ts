@@ -546,6 +546,17 @@ export const OrderLineSchema = z.object({
   quantity: z.number().positive('La cantidad debe ser mayor que 0'),
   unit: z.string().optional().nullable(),
   unitPrice: z.number().min(0, 'El precio no puede ser negativo'),
+  /** Producto de la tienda del que nació la línea (opcional: las viejas no lo tienen). */
+  productId: z.string().nullable().optional(),
+  /** Opciones elegidas en la ficha, como pares grupo/valor. */
+  options: z
+    .array(z.object({ grupo: z.string().min(1), valor: z.string().min(1) }))
+    .optional(),
+  customNote: z.string().max(500, 'La nota admite hasta 500 caracteres').nullable().optional(),
+  /** SUGERIDO = precio de la regla de tramos; ESPECIAL = precio puesto a mano. */
+  priceMode: z.enum(['SUGERIDO', 'ESPECIAL']).optional(),
+  /** Costo unitario en USD al momento de armar la línea (null = sin costeo). */
+  unitCost: z.number().min(0).max(100000).nullable().optional(),
 });
 export type OrderLineDto = z.infer<typeof OrderLineSchema>;
 
