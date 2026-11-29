@@ -420,6 +420,32 @@ describe('OrdersService — líneas de producto', () => {
         );
       });
 
+      it('dos valores del MISMO grupo es 400 y nombra el grupo (los recargos se sumarían dos veces)', async () => {
+        const pedido = crear([
+          linea({
+            options: [
+              { grupo: 'Modelo', valor: 'Letra B' },
+              { grupo: 'Modelo', valor: 'Ficha de póker' },
+            ],
+          }),
+        ]);
+        await expect(pedido).rejects.toThrow(BadRequestException);
+        await expect(pedido).rejects.toThrow(/"Modelo"/);
+        expect(prisma.order.create).not.toHaveBeenCalled();
+      });
+
+      it('el hermano: dos grupos DISTINTOS, uno por grupo, guarda', async () => {
+        await crear([
+          linea({
+            options: [
+              { grupo: 'Modelo', valor: 'Letra B' },
+              { grupo: 'Tamaño', valor: 'Grande' },
+            ],
+          }),
+        ]);
+        expect(prisma.order.create).toHaveBeenCalledTimes(1);
+      });
+
       it('el valor de OTRO grupo no vale', async () => {
         await expect(crear([linea({ options: [{ grupo: 'Modelo', valor: 'Grande' }] })])).rejects.toThrow(
           BadRequestException,
@@ -474,6 +500,54 @@ describe('OrdersService — líneas de producto', () => {
         lines: [linea({ options: [...dos].reverse(), unitCost: 0.3 })],
       } as any);
       expect(prisma.storeProduct.findMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('la firma compara grupo/valor, no el objeto: otro orden de CLAVES es la misma línea', async () => {
+      // JSONB no conserva el orden de las claves: la guardada puede volver como {valor, grupo}.
+      const copia = [...productos];
+      productos.length = 0; // si la revalidara, el producto borrado daría 400
+      prisma.order.findFirst.mockResolvedValue({
+        id: 'o1',
+        lines: [{ ...guardada, options: [{ valor: 'Letra B', grupo: 'Modelo' }] }],
+      });
+      try {
+        await service.update(ORG, 'o1', { lines: [{ ...guardada }] } as any);
+        expect(prisma.storeProduct.findMany).not.toHaveBeenCalled();
+        expect(enUpdate()[0].unitCost).toBe(0.3);
+      } finally {
+        productos.push(...copia);
+      }
+    });
+
+    it('una línea INTACTA que llega SIN la clave unitCost recupera el de la guardada', async () => {
+      const sinClave = linea();
+      expect(sinClave).not.toHaveProperty('unitCost');
+      await service.update(ORG, 'o1', { lines: [sinClave] } as any);
+      expect(enUpdate()[0].unitCost).toBe(0.3);
+      expect(recostMock.recost).not.toHaveBeenCalled();
+    });
+
+    it('…y una intacta guardada con unitCost null recupera ese null (no se recostea)', async () => {
+      prisma.order.findFirst.mockResolvedValue({ id: 'o1', lines: [linea({ unitCost: null })] });
+      await service.update(ORG, 'o1', { lines: [linea()] } as any);
+      expect(enUpdate()[0]).toHaveProperty('unitCost', null);
+      expect(recostMock.recost).not.toHaveBeenCalled();
+    });
+
+    it('dos intactas iguales sin la clave recuperan CADA UNA el costo de su guardada, en orden', async () => {
+      prisma.order.findFirst.mockResolvedValue({
+        id: 'o1',
+        lines: [linea({ unitCost: 0.3 }), linea({ unitCost: 0.4 })],
+      });
+      await service.update(ORG, 'o1', { lines: [linea(), linea()] } as any);
+      expect(enUpdate().map((l) => l.unitCost)).toEqual([0.3, 0.4]);
+    });
+
+    it('una línea CAMBIADA sin la clave unitCost sigue congelando el costo de hoy', async () => {
+      await service.update(ORG, 'o1', {
+        lines: [linea({ options: [{ grupo: 'Modelo', valor: 'Ficha de póker' }] })],
+      } as any);
+      expect(enUpdate()[0].unitCost).toBe(0.36);
     });
 
     it('sin lines en el cuerpo no toca las líneas ni la base de productos', async () => {

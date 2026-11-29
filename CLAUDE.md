@@ -186,8 +186,10 @@ en el repo web: se sobrescribe al sincronizar.
       «no tenía costeo al tomar el encargo».
     - En `update`, una línea **igual** a una guardada (mismo `productId` + mismas
       `options`) **no se revalida**: una ficha borrada o una opción renombrada no
-      puede dejar un encargo viejo imposible de editar. ⚠️ El panel tiene que
-      devolver su `unitCost` intacto o se pierde.
+      puede dejar un encargo viejo imposible de editar. La firma son los pares
+      `grupo`/`valor` explícitos (no el objeto: JSONB reordena claves). Si una
+      intacta llega SIN la clave `unitCost`, recupera la de su guardada (cada
+      guardada se consume una vez, en orden). Dos valores del mismo grupo → 400.
     - **Una sola descripción**: `descripcionDeLinea` (nombre · opciones ·
       "nota") la usan la nota de entrega, la cotización, la hoja Encargos del
       Excel y, en el panel, el detalle y el WhatsApp. `toOrderLines` de la bandeja

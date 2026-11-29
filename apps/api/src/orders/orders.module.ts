@@ -309,17 +309,35 @@ export class OrdersService {
    *   tiene costeo). `null` o un número enviados se respetan tal cual.
    * - En una edición, una línea IGUAL a una ya guardada (mismo producto y
    *   mismas opciones, en el mismo orden) no se revalida: el producto pudo
-   *   cambiar o borrarse y el pedido viejo no puede romperse por eso.
+   *   cambiar o borrarse y el pedido viejo no puede romperse por eso. Si llega
+   *   SIN la clave `unitCost`, recupera el de la guardada (no se pierde ni se
+   *   recostea). Una cambiada o nueva sin la clave congela `costNow`.
+   * - Dos valores del MISMO grupo es 400: los recargos se sumarían dos veces.
    */
   private async prepararLineas(
     organizationId: string,
     lineas: OrderLineDto[],
     guardadas: OrderLineDto[],
   ): Promise<OrderLineDto[]> {
-    const firma = (l: OrderLineDto) => JSON.stringify([l.productId, l.options ?? []]);
-    const intactas = new Set(guardadas.filter((l) => l.productId).map(firma));
-    const aValidar = lineas.filter((l) => l.productId && !intactas.has(firma(l)));
-    if (aValidar.length === 0) return lineas;
+    // Las intactas por firma, en orden: cada una entrega su `unitCost` a UNA línea que llega.
+    const intactas = new Map<string, OrderLineDto[]>();
+    for (const g of guardadas) {
+      if (!g.productId) continue;
+      intactas.set(firmaDeLinea(g), [...(intactas.get(firmaDeLinea(g)) ?? []), g]);
+    }
+    const aValidar: OrderLineDto[] = [];
+    const conservadas = lineas.map((l) => {
+      if (!l.productId) return l;
+      const gemela = intactas.get(firmaDeLinea(l))?.shift();
+      if (!gemela) {
+        aValidar.push(l);
+        return l;
+      }
+      // Defensa: si el panel no devolvió la clave, el costo congelado no se pierde.
+      if (l.unitCost !== undefined || gemela.unitCost === undefined) return l;
+      return { ...l, unitCost: gemela.unitCost };
+    });
+    if (aValidar.length === 0) return conservadas;
 
     const ids = [...new Set(aValidar.map((l) => l.productId as string))];
     const productos = await this.prisma.storeProduct.findMany({
@@ -330,7 +348,7 @@ export class OrdersService {
     let catalogo: Awaited<ReturnType<RecostService['loadCatalog']>> | undefined;
 
     const resultado: OrderLineDto[] = [];
-    for (const linea of lineas) {
+    for (const linea of conservadas) {
       if (!aValidar.includes(linea)) {
         resultado.push(linea);
         continue;
@@ -341,7 +359,14 @@ export class OrdersService {
           `El producto de la línea "${linea.description}" no existe en tu catálogo. Quítalo o elige otro.`,
         );
       }
+      const gruposVistos = new Set<string>();
       for (const { grupo, valor } of linea.options ?? []) {
+        if (gruposVistos.has(grupo)) {
+          throw new BadRequestException(
+            `La línea "${linea.description}" trae dos valores del grupo "${grupo}". Elige uno solo.`,
+          );
+        }
+        gruposVistos.add(grupo);
         const g = producto.optionGroups.find((x) => x.name === grupo);
         if (!g) {
           throw new BadRequestException(`El producto no tiene el grupo de opciones "${grupo}".`);
@@ -360,6 +385,16 @@ export class OrdersService {
     }
     return resultado;
   }
+}
+
+/**
+ * Firma de una línea de producto para reconocerla entre la edición y lo guardado: producto
+ * + pares `grupo`/`valor` en orden. Se arma con los pares EXPLÍCITOS (como `huella` en
+ * shared) y no con `JSON.stringify` del objeto: JSONB no conserva el orden de las claves y
+ * una clave de más cambiaría la firma de una línea que no se tocó.
+ */
+function firmaDeLinea(l: OrderLineDto): string {
+  return JSON.stringify([l.productId, (l.options ?? []).map((o) => [o.grupo, o.valor])]);
 }
 
 @Controller('orders')

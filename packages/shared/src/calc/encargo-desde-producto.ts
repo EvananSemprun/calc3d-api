@@ -174,7 +174,8 @@ export function aplicarPrecios(
  * `lineaAnterior[i]` es la línea `i` de `ahora` tal como estaba al abrir la edición (su
  * `unitPrice` y sus `options`); `undefined` si se agregó en esta edición, que no avisa.
  * La ficha de hoy se aplica con las opciones ORIGINALES: cambiar de tamaño es un cambio
- * legítimo de la línea, no un cambio de la ficha.
+ * legítimo de la línea, no un cambio de la ficha. Una línea que al abrir la edición NO era
+ * `SUGERIDO` (ESPECIAL o vieja) nunca avisa.
  */
 export function cambiosDeFicha(
   antes: OrderLine[],
@@ -187,6 +188,10 @@ export function cambiosDeFicha(
   ahora.forEach((l, indice) => {
     const anterior = lineaAnterior[indice];
     if (l.priceMode !== 'SUGERIDO' || !l.productId || !anterior) return;
+    // Solo una línea que YA cobraba el sugerido al abrir la edición puede decir que la ficha
+    // cambió: si era ESPECIAL (o vieja, sin priceMode) su precio no salía de la ficha, y
+    // pasarla a «Usar el sugerido» es una decisión del dueño, no un cambio de la ficha.
+    if (anterior.priceMode !== 'SUGERIDO') return;
     const previo = anterior.unitPrice;
     if (redondear(l.unitPrice) === redondear(previo)) return;
     const producto = productos.find((p) => p.id === l.productId);

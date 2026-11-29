@@ -243,6 +243,30 @@ describe('cambiosDeFicha', () => {
     expect(ahora[0].unitPrice).toBe(1.95);
     expect(cambiosDeFicha(previas, ahora, previas, [llaveros()])).toEqual([]);
   });
+
+  it('línea guardada ESPECIAL a 2,00 y el dueño pulsa «Usar el sugerido» → 0 cambios', () => {
+    // La línea era especial al abrir la edición: su precio no venía de la ficha, así que
+    // compararlo con la ficha de hoy no dice nada de si la ficha cambió.
+    const previas = [linea({ quantity: 50, unitPrice: 2, priceMode: 'ESPECIAL' })];
+    const ahora = aplicarPrecios(
+      [{ ...previas[0], priceMode: 'SUGERIDO' as const }],
+      [llaveros()],
+      'todos',
+    );
+    expect(ahora[0].unitPrice).toBe(1.45);
+    expect(cambiosDeFicha(previas, ahora, previas, [llaveros()])).toEqual([]);
+  });
+
+  it('línea vieja SIN priceMode que pasa a SUGERIDO → 0 cambios', () => {
+    const previas = [linea({ quantity: 50, unitPrice: 2, priceMode: undefined })];
+    const ahora = aplicarPrecios(
+      [{ ...previas[0], priceMode: 'SUGERIDO' as const }],
+      [llaveros()],
+      'todos',
+    );
+    expect(ahora[0].unitPrice).toBe(1.45);
+    expect(cambiosDeFicha(previas, ahora, previas, [llaveros()])).toEqual([]);
+  });
 });
 
 describe('descripcionDeLinea', () => {
