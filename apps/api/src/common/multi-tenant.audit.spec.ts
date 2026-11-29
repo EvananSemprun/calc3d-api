@@ -30,7 +30,7 @@ describe('Aislamiento multi-tenant (scope por organizationId)', () => {
     const prisma = {
       order: { findFirst: jest.fn().mockResolvedValue({ id: 'o1', lines: [], payments: [] }) },
     };
-    const service = new OrdersService(prisma as any, ratesMock as any);
+    const service = new OrdersService(prisma as any, ratesMock as any, recostMock as any);
     await service.get(ORG, 'o1');
     expect(prisma.order.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: 'o1', organizationId: ORG } }),
@@ -46,7 +46,7 @@ describe('Aislamiento multi-tenant (scope por organizationId)', () => {
         ),
       },
     };
-    const service = new OrdersService(prisma as any, ratesMock as any);
+    const service = new OrdersService(prisma as any, ratesMock as any, recostMock as any);
     await expect(service.get(ORG, 'o1')).rejects.toThrow(NotFoundException);
   });
 

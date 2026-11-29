@@ -24,6 +24,7 @@ const ratesMock = {
   latest: jest.fn().mockResolvedValue([]),
 };
 const ORG = 'org-1';
+const recostMock = { loadCatalog: jest.fn(), recost: jest.fn() };
 
 const lines = [{ description: 'Llavero', quantity: 200, unit: 'u', unitPrice: 1.5 }]; // total 300
 
@@ -33,7 +34,7 @@ describe('OrdersService', () => {
 
   beforeEach(() => {
     prisma = makePrisma();
-    service = new OrdersService(prisma as any, ratesMock as any);
+    service = new OrdersService(prisma as any, ratesMock as any, recostMock as any);
     ratesMock.snapshotJson.mockClear();
     ratesMock.latest.mockClear().mockResolvedValue([]);
   });
@@ -280,6 +281,205 @@ describe('OrdersService', () => {
       prisma.payment.findFirst.mockResolvedValue(null);
       await expect(service.removePayment(ORG, 'o1', 'p-x')).rejects.toThrow(NotFoundException);
       expect(prisma.payment.delete).not.toHaveBeenCalled();
+    });
+  });
+});
+
+/**
+ * LA LÍNEA DE PRODUCTO: el servidor valida la ficha y CONGELA el costo.
+ *
+ * Caso #60 (Llaveros personalizados). El precio NO se valida (el dueño puede
+ * cobrar lo que quiera); lo que se valida es que el producto sea de la
+ * organización y que las opciones existan en la ficha.
+ */
+describe('OrdersService — líneas de producto', () => {
+  const OTRA = 'org-2';
+  const llav = {
+    id: 'llav',
+    organizationId: ORG,
+    priceUsd: 2.5,
+    costAtPublish: 0.3,
+    input: { algo: true },
+    optionGroups: [
+      { name: 'Modelo', options: [{ value: 'Letra B' }, { value: 'Ficha de póker' }] },
+      { name: 'Tamaño', options: [{ value: 'Grande' }] },
+    ],
+  };
+  const sinCosteo = { ...llav, id: 'serv', input: null };
+  const catalogo = { catalogo: true };
+
+  let prisma: ReturnType<typeof makePrisma> & { storeProduct: { findMany: jest.Mock } };
+  let service: OrdersService;
+  /** Fake con la regla real de la base: respeta organizationId e id IN. */
+  const productos = [llav, sinCosteo];
+
+  const linea = (extra: Record<string, unknown> = {}) => ({
+    description: 'Llavero',
+    quantity: 10,
+    unit: 'u',
+    unitPrice: 1.9,
+    productId: 'llav',
+    options: [{ grupo: 'Modelo', valor: 'Letra B' }],
+    ...extra,
+  });
+  const crear = (lineasDelPedido: unknown[], org = ORG) =>
+    service.create(org, { clientId: 'c1', status: 'QUOTED', lines: lineasDelPedido } as any);
+
+  beforeEach(() => {
+    prisma = {
+      ...makePrisma(),
+      storeProduct: {
+        findMany: jest.fn(({ where }: any) =>
+          productos.filter(
+            (p) => (where.organizationId === undefined || p.organizationId === where.organizationId) && where.id.in.includes(p.id),
+          ),
+        ),
+      },
+    };
+    recostMock.loadCatalog.mockReset().mockResolvedValue(catalogo);
+    recostMock.recost
+      .mockReset()
+      .mockImplementation(async (_o: string, f: any) => (f.input ? { costNow: 0.36 } : null));
+    service = new OrdersService(prisma as any, ratesMock as any, recostMock as any);
+    prisma.order.findFirst.mockResolvedValue(null);
+    prisma.order.create.mockResolvedValue({ id: 'o-new' });
+    prisma.order.update.mockResolvedValue({ id: 'o1' });
+  });
+
+  const guardadas = () => prisma.order.create.mock.calls[0][0].data.lines as any[];
+
+  describe('create', () => {
+    it('congela el costo de hoy de la ficha cuando la línea no trae unitCost', async () => {
+      await crear([linea()]);
+      expect(guardadas()[0].unitCost).toBe(0.36);
+      expect(recostMock.recost).toHaveBeenCalledWith(ORG, llav, catalogo);
+    });
+
+    it('carga el catálogo de recosteo y los productos UNA sola vez por pedido', async () => {
+      await crear([linea(), linea({ options: [{ grupo: 'Tamaño', valor: 'Grande' }] })]);
+      expect(recostMock.loadCatalog).toHaveBeenCalledTimes(1);
+      expect(prisma.storeProduct.findMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('una ficha sin costeo congela unitCost null', async () => {
+      await crear([linea({ productId: 'serv', options: [] })]);
+      expect(guardadas()[0].unitCost).toBeNull();
+    });
+
+    it('un null explícito se conserva aunque la ficha hoy tenga costo', async () => {
+      await crear([linea({ unitCost: null })]);
+      expect(guardadas()[0].unitCost).toBeNull();
+    });
+
+    it('un unitCost enviado (0.30) se conserva', async () => {
+      await crear([linea({ unitCost: 0.3 })]);
+      expect(guardadas()[0].unitCost).toBe(0.3);
+    });
+
+    it('el precio NO se valida: 0.2 se guarda tal cual', async () => {
+      await crear([linea({ unitPrice: 0.2 })]);
+      expect(guardadas()[0].unitPrice).toBe(0.2);
+    });
+
+    it('una línea sin productId pasa intacta y no toca la base de productos', async () => {
+      const libre = { description: 'Libre', quantity: 1, unit: 'u', unitPrice: 5 };
+      await crear([libre]);
+      expect(guardadas()[0]).toEqual(libre);
+      expect(prisma.storeProduct.findMany).not.toHaveBeenCalled();
+    });
+
+    describe('IDOR: el producto tiene que ser de la organización', () => {
+      it('un producto de OTRA organización es 400', async () => {
+        await expect(crear([linea()], OTRA)).rejects.toThrow(BadRequestException);
+        expect(prisma.order.create).not.toHaveBeenCalled();
+      });
+
+      it('el hermano alcanzable: el mismo id desde su organización guarda', async () => {
+        await crear([linea()]);
+        expect(prisma.order.create).toHaveBeenCalledTimes(1);
+      });
+
+      it('busca los productos con organizationId en el where', async () => {
+        await crear([linea()]);
+        expect(prisma.storeProduct.findMany.mock.calls[0][0].where).toEqual(
+          expect.objectContaining({ organizationId: ORG }),
+        );
+      });
+    });
+
+    describe('opciones', () => {
+      it('un grupo desconocido es 400 y nombra el grupo', async () => {
+        await expect(crear([linea({ options: [{ grupo: 'Acabado', valor: 'Mate' }] })])).rejects.toThrow(
+          /Acabado/,
+        );
+      });
+
+      it('un valor desconocido es 400 y nombra el valor', async () => {
+        await expect(crear([linea({ options: [{ grupo: 'Modelo', valor: 'Estrella' }] })])).rejects.toThrow(
+          /Estrella/,
+        );
+      });
+
+      it('el valor de OTRO grupo no vale', async () => {
+        await expect(crear([linea({ options: [{ grupo: 'Modelo', valor: 'Grande' }] })])).rejects.toThrow(
+          BadRequestException,
+        );
+      });
+    });
+  });
+
+  describe('update', () => {
+    const guardada = linea({ unitCost: 0.3 });
+    const enUpdate = () => prisma.order.update.mock.calls[0][0].data.lines as any[];
+
+    beforeEach(() => {
+      prisma.order.findFirst.mockResolvedValue({ id: 'o1', lines: [guardada] });
+    });
+
+    it('una línea IGUAL a la guardada cuyo producto ya no existe guarda sin 400 y conserva su unitCost', async () => {
+      const copia = [...productos];
+      productos.length = 0; // el producto se borró
+      try {
+        await service.update(ORG, 'o1', { lines: [{ ...guardada }] } as any);
+        expect(enUpdate()[0].unitCost).toBe(0.3);
+        expect(prisma.storeProduct.findMany).not.toHaveBeenCalled();
+      } finally {
+        productos.push(...copia);
+      }
+    });
+
+    it('la misma línea con OTRAS opciones se valida (y si no existen, 400)', async () => {
+      await expect(
+        service.update(ORG, 'o1', {
+          lines: [{ ...guardada, options: [{ grupo: 'Modelo', valor: 'Estrella' }] }],
+        } as any),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('una línea nueva se valida y se congela; la intacta conserva su costo', async () => {
+      await service.update(ORG, 'o1', {
+        lines: [{ ...guardada }, linea({ options: [{ grupo: 'Tamaño', valor: 'Grande' }] })],
+      } as any);
+      expect(enUpdate()[0].unitCost).toBe(0.3);
+      expect(enUpdate()[1].unitCost).toBe(0.36);
+    });
+
+    it('el orden de las opciones cuenta: otro orden es una línea cambiada', async () => {
+      const dos = [
+        { grupo: 'Modelo', valor: 'Letra B' },
+        { grupo: 'Tamaño', valor: 'Grande' },
+      ];
+      prisma.order.findFirst.mockResolvedValue({ id: 'o1', lines: [linea({ options: dos, unitCost: 0.3 })] });
+      await service.update(ORG, 'o1', {
+        lines: [linea({ options: [...dos].reverse(), unitCost: 0.3 })],
+      } as any);
+      expect(prisma.storeProduct.findMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('sin lines en el cuerpo no toca las líneas ni la base de productos', async () => {
+      await service.update(ORG, 'o1', { notes: 'x' } as any);
+      expect(prisma.order.update.mock.calls[0][0].data.lines).toBeUndefined();
+      expect(prisma.storeProduct.findMany).not.toHaveBeenCalled();
     });
   });
 });

@@ -267,6 +267,6 @@ export class StoreController {
 @Module({
   controllers: [StoreController],
   providers: [StoreService, RecostService, StoreBannersService, StoreColeccionesService],
-  exports: [StoreService],
+  exports: [StoreService, RecostService],
 })
 export class StoreModule {}

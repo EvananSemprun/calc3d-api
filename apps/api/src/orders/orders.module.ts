@@ -27,6 +27,7 @@ import {
   usdDesdeMoneda,
   AbonoRedondeaACeroError,
   type OrderCreateDto,
+  type OrderLineDto,
   type OrderLine,
   type OrderUpdateDto,
   type ConfirmoConciliacionQueryDto,
@@ -43,6 +44,8 @@ import { exigirConfirmacionDeConciliacion } from '../common/conciliacion-guard';
 import { PrismaService } from '../prisma/prisma.service';
 import { DocumentsModule } from '../documents/documents.module';
 import { DeliveryNoteService } from '../documents/delivery-note.service';
+import { RecostService } from '../store/recost.service';
+import { StoreModule } from '../store/store.module';
 
 /** Añade total/abonado/saldo (derivados) a un pedido con sus pagos incluidos. */
 function withTotals<T extends { lines: unknown; payments: { amount: unknown }[] }>(order: T) {
@@ -61,6 +64,7 @@ export class OrdersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly rates: ExchangeRatesService,
+    private readonly recost: RecostService,
   ) {}
 
   async list(organizationId: string) {
@@ -117,7 +121,7 @@ export class OrdersService {
         deliveryDate: dto.deliveryDate ? new Date(dto.deliveryDate) : null,
         status: dto.status,
         notes: dto.notes ?? null,
-        lines: (dto.lines as unknown as Prisma.InputJsonValue) ?? [],
+        lines: (await this.prepararLineas(organizationId, dto.lines ?? [], [])) as unknown as Prisma.InputJsonValue,
         currencyLabel: dto.currencyLabel ?? null,
         exchangeRates,
         originChannel: dto.originChannel ?? null,
@@ -131,7 +135,10 @@ export class OrdersService {
   }
 
   async update(organizationId: string, id: string, dto: OrderUpdateDto) {
-    await this.ensureOwned(organizationId, id);
+    const actual = await this.ensureOwned(organizationId, id);
+    const lineas = dto.lines
+      ? await this.prepararLineas(organizationId, dto.lines, (actual.lines as unknown as OrderLineDto[]) ?? [])
+      : undefined;
     return this.prisma.order.update({
       where: { id },
       data: {
@@ -145,7 +152,7 @@ export class OrdersService {
         ...(dto.campaignId !== undefined && { campaignId: dto.campaignId ?? null }),
         ...(dto.printerId !== undefined && { printerId: dto.printerId ?? null }),
         ...(dto.reprints !== undefined && { reprints: dto.reprints ?? null }),
-        ...(dto.lines && { lines: dto.lines as unknown as Prisma.InputJsonValue }),
+        ...(lineas && { lines: lineas as unknown as Prisma.InputJsonValue }),
         // Cambiar la moneda elegida re-congela la tasa del documento.
         ...(dto.currencyLabel !== undefined && {
           currencyLabel: dto.currencyLabel,
@@ -287,6 +294,71 @@ export class OrdersService {
   private async ensureOwned(organizationId: string, id: string) {
     const found = await this.prisma.order.findFirst({ where: { id, organizationId } });
     if (!found) throw new NotFoundException('Pedido no encontrado');
+    return found;
+  }
+
+  /**
+   * VALIDA Y CONGELA las líneas que nacen de un producto de la tienda.
+   *
+   * - El producto tiene que ser de ESTA organización (el `where` lleva
+   *   `organizationId`: sin él, un id ajeno ataría el encargo a otro negocio).
+   * - Cada `grupo`/`valor` tiene que existir en la ficha; se RECHAZA, no se
+   *   ignora (mismo criterio que `priceItems` de la bandeja).
+   * - El PRECIO no se valida: el dueño cobra lo que quiera.
+   * - `unitCost` AUSENTE = congelar el costo de hoy de la ficha (null si no
+   *   tiene costeo). `null` o un número enviados se respetan tal cual.
+   * - En una edición, una línea IGUAL a una ya guardada (mismo producto y
+   *   mismas opciones, en el mismo orden) no se revalida: el producto pudo
+   *   cambiar o borrarse y el pedido viejo no puede romperse por eso.
+   */
+  private async prepararLineas(
+    organizationId: string,
+    lineas: OrderLineDto[],
+    guardadas: OrderLineDto[],
+  ): Promise<OrderLineDto[]> {
+    const firma = (l: OrderLineDto) => JSON.stringify([l.productId, l.options ?? []]);
+    const intactas = new Set(guardadas.filter((l) => l.productId).map(firma));
+    const aValidar = lineas.filter((l) => l.productId && !intactas.has(firma(l)));
+    if (aValidar.length === 0) return lineas;
+
+    const ids = [...new Set(aValidar.map((l) => l.productId as string))];
+    const productos = await this.prisma.storeProduct.findMany({
+      where: { organizationId, id: { in: ids } },
+      include: { optionGroups: { include: { options: true } } },
+    });
+    const porId = new Map(productos.map((p) => [p.id, p]));
+    let catalogo: Awaited<ReturnType<RecostService['loadCatalog']>> | undefined;
+
+    const resultado: OrderLineDto[] = [];
+    for (const linea of lineas) {
+      if (!aValidar.includes(linea)) {
+        resultado.push(linea);
+        continue;
+      }
+      const producto = porId.get(linea.productId as string);
+      if (!producto) {
+        throw new BadRequestException(
+          `El producto de la línea "${linea.description}" no existe en tu catálogo. Quítalo o elige otro.`,
+        );
+      }
+      for (const { grupo, valor } of linea.options ?? []) {
+        const g = producto.optionGroups.find((x) => x.name === grupo);
+        if (!g) {
+          throw new BadRequestException(`El producto no tiene el grupo de opciones "${grupo}".`);
+        }
+        if (!g.options.some((o) => o.value === valor)) {
+          throw new BadRequestException(`El grupo "${grupo}" no tiene la opción "${valor}".`);
+        }
+      }
+      if (linea.unitCost !== undefined) {
+        resultado.push(linea);
+        continue;
+      }
+      catalogo ??= await this.recost.loadCatalog(organizationId);
+      const costo = (await this.recost.recost(organizationId, producto, catalogo))?.costNow;
+      resultado.push({ ...linea, unitCost: costo ?? null });
+    }
+    return resultado;
   }
 }
 
@@ -391,7 +463,7 @@ export class OrdersController {
 }
 
 @Module({
-  imports: [ExchangeRatesModule, DocumentsModule],
+  imports: [ExchangeRatesModule, DocumentsModule, StoreModule],
   controllers: [OrdersController],
   providers: [OrdersService],
   exports: [OrdersService],

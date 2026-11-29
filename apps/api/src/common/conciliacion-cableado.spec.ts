@@ -146,7 +146,7 @@ function pedidos(status: Estado, metodo: 'addPayment' | 'removePayment', viejo =
     findFirst: jest.fn().mockResolvedValue({ id: 'p1', currencyLabel: null, lines: [], payments: [] }),
   };
   const prisma = { cashReconciliation: conciliaciones(status), order, payment };
-  const s = new OrdersService(prisma as never, { latest: jest.fn().mockResolvedValue([]) } as never);
+  const s = new OrdersService(prisma as never, { latest: jest.fn().mockResolvedValue([]) } as never, {} as never);
   return {
     escribe: metodo === 'addPayment' ? payment.create : payment.delete,
     llamar: (fecha, confirmo) =>
