@@ -709,6 +709,28 @@ en el repo web: se sobrescribe al sincronizar.
       FIFO por fecha (`Settings.debtApplicationOrder`, `OLDEST_FIRST`), con
       desempate por id para que el reparto sea reproducible. El excedente sale
       por `leftover` y es RETIRO, nunca deuda negativa ni gasto.
+    - ⚠️ **UN «PAGO A …» CARGADO A MANO NO DESCONTABA LA DEUDA (bug en
+      producción del 2026-11-28).** `addMovement` solo creaba el
+      `OwnerMovement`: la ÚNICA puerta que escribía `DebtApplication` era
+      `confirmarConciliacion`. Todas las devoluciones anteriores habían entrado
+      por conciliación o por regularización, así que nadie lo notó hasta el
+      primer pago manual ($20): la caja bajó, la deuda no, los $20 cayeron en
+      «Retiros» y la pantalla dijo «Sacaste $20 más de lo que pusiste».
+      - Ahora un `WITHDRAWAL` se reparte al crearse por el MISMO camino que el
+        faltante: `applyPayment(obligacionesDe(d, contraparte, fecha), monto,
+        d.order)`, movimiento y aplicaciones en UNA transacción. Solo el
+        `leftover` es retiro. Un `CONTRIBUTION` no aplica nada.
+      - Regresión: `cash.service.spec.ts`, «un pago descuenta la deuda (FIFO)»
+        (7 tests, uno con las cifras exactas de producción). Sin el arreglo
+        caen 6; sin el filtro de fecha cae 1.
+      - Para los que ya existían: `prisma/reaplicar-pagos-manuales.ts`
+        (ensayo por defecto, `--aplicar` para escribir; idempotente: solo toca
+        `WITHDRAWAL` `MANUAL` sin ninguna aplicación). Ensayado en local
+        (simular → aplicar → segunda corrida vacía → limpiar).
+      - ⚠️ **Límite conocido, igual que en la conciliación**: la aplicación se
+        congela al crear el pago. Un gasto con fecha ANTERIOR cargado después
+        no se vuelve a repartir, y borrar un gasto ya aplicado borra su
+        aplicación en cascada y esa parte del pago pasa a «retiro».
     - `businessCash` abrió dos líneas: `contributions` → `contributionsRefundable`
       + `contributionsCapital`, y `withdrawals` → `debtRepayments` + `ownerDraws`
       (de `movements[].applied`). `balance` da lo mismo que en 0.20.0.

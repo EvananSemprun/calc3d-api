@@ -238,6 +238,8 @@ describe('CashService — borrar algo ajeno (IDOR)', () => {
 describe('CashService.addMovement', () => {
   it('sin contraparte usa la del dueño, y el aporte es reembolsable por defecto', async () => {
     const p = makePrisma();
+    // El movimiento (y, si es un pago, sus aplicaciones) se escribe en transacción.
+    (p as Record<string, unknown>).$transaction = jest.fn((fn: (tx: unknown) => unknown) => fn(p));
 
     await service(p).addMovement(ORG, {
       date: '2026-10-05',
@@ -279,6 +281,114 @@ describe('CashService.addMovement', () => {
       } as never),
     ).rejects.toThrow(NotFoundException);
     expect(p.ownerMovement.create).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * UN PAGO A LA CONTRAPARTE CARGADO A MANO DESCUENTA SU DEUDA (bug del
+ * 2026-11-28 en producción).
+ *
+ * El dueño cargó «Pago a Evanan» $20 y la caja bajó bien, pero la deuda no:
+ * los $20 cayeron enteros en «Retiros de Evanan» y la pantalla dijo «Sacaste
+ * $20 más de lo que pusiste» debiéndole $1.017,77. `addMovement` creaba el
+ * movimiento y NUNCA llamaba a `applyPayment`: la única puerta que escribía
+ * `DebtApplication` era la conciliación. Sin aplicaciones, `applied` da 0 y
+ * todo el pago es retiro.
+ */
+describe('CashService.addMovement — un pago descuenta la deuda (FIFO)', () => {
+  /** Mismo mock base: equipo g2 del 02/01 (615, ya aplicados 30) y g1 del 23/09 (20). */
+  const conTransaccion = () => {
+    const p = makePrisma();
+    p.ownerMovement.create = jest.fn().mockResolvedValue({ id: 'pago1' });
+    p.debtApplication.createMany = jest.fn().mockResolvedValue({ count: 1 });
+    (p as Record<string, unknown>).$transaction = jest.fn((fn: (tx: unknown) => unknown) => fn(p));
+    return p;
+  };
+  const pago = (amount: number, date = '2026-10-05') =>
+    ({ date, kind: 'WITHDRAWAL', amount, concept: 'Devolución', refundable: true, note: null }) as never;
+
+  it('aplica el pago a la deuda MÁS ANTIGUA primero', async () => {
+    const p = conTransaccion();
+
+    await service(p).addMovement(ORG, pago(20));
+
+    expect(p.debtApplication.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ organizationId: ORG, paymentId: 'pago1', amount: 20, expenseId: 'g2' })],
+    });
+  });
+
+  it('si la más antigua no alcanza, el resto pasa a la siguiente', async () => {
+    const p = conTransaccion();
+
+    // A g2 le faltan 585: los 15 restantes van a g1.
+    await service(p).addMovement(ORG, pago(600));
+
+    expect(p.debtApplication.createMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({ organizationId: ORG, paymentId: 'pago1', amount: 585, expenseId: 'g2' }),
+        expect.objectContaining({ organizationId: ORG, paymentId: 'pago1', amount: 15, expenseId: 'g1' }),
+      ],
+    });
+  });
+
+  it('lo que pasa de todo lo que se debe NO se aplica: queda como retiro', async () => {
+    const p = conTransaccion();
+
+    // Se deben 585 + 20 = 605; de 700 sobran 95, que no generan aplicación.
+    await service(p).addMovement(ORG, pago(700));
+
+    const { data } = (p.debtApplication.createMany as jest.Mock).mock.calls[0][0];
+    expect(data.reduce((s: number, a: { amount: number }) => s + a.amount, 0)).toBe(605);
+  });
+
+  it('no aplica contra una deuda POSTERIOR a la fecha del pago', async () => {
+    const p = conTransaccion();
+
+    // El 10/09 todavía no existía g1 (23/09): solo cobra el equipo.
+    // Cae antes de la conciliación confirmada del 21/09 del mock: hay que confirmarlo.
+    await service(p).addMovement(ORG, { ...(pago(600, '2026-09-10') as object), confirmoConciliacion: true } as never);
+
+    expect(p.debtApplication.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ organizationId: ORG, paymentId: 'pago1', amount: 585, expenseId: 'g2' })],
+    });
+  });
+
+  it('el caso de producción: $20 saldan los 4,94 de un diseño y dejan el siguiente en 64,94', async () => {
+    const p = conTransaccion();
+    p.expense.findMany = jest.fn().mockResolvedValue([
+      { id: 'd-28-02', date: new Date('2026-02-28'), amount: '50', counterpartyId: 'cp1',
+        isInvestment: false, category: 'DESIGN', materialId: null, refundable: true },
+      { id: 'd-31-03', date: new Date('2026-03-31'), amount: '80', counterpartyId: 'cp1',
+        isInvestment: false, category: 'DESIGN', materialId: null, refundable: true },
+    ]);
+    p.debtApplication.findMany = jest.fn().mockResolvedValue([
+      { paymentId: 'viejo', expenseId: 'd-28-02', loanPaymentId: null, obligationMovementId: null, amount: '45.06' },
+    ]);
+
+    await service(p).addMovement(ORG, pago(20, '2026-11-28'));
+
+    expect(p.debtApplication.createMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({ organizationId: ORG, paymentId: 'pago1', amount: 4.94, expenseId: 'd-28-02' }),
+        expect.objectContaining({ organizationId: ORG, paymentId: 'pago1', amount: 15.06, expenseId: 'd-31-03' }),
+      ],
+    });
+  });
+
+  it('un APORTE no genera aplicaciones: no es un pago', async () => {
+    const p = conTransaccion();
+
+    await service(p).addMovement(ORG, { ...(pago(20) as object), kind: 'CONTRIBUTION' } as never);
+
+    expect(p.debtApplication.createMany).not.toHaveBeenCalled();
+  });
+
+  it('movimiento y aplicaciones se escriben en la MISMA transacción', async () => {
+    const p = conTransaccion();
+
+    await service(p).addMovement(ORG, pago(20));
+
+    expect(p.$transaction).toHaveBeenCalled();
   });
 });
 

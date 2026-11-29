@@ -207,11 +207,13 @@ function caja(status: Estado, metodo: 'addMovement' | 'removeMovement', viejo = 
     findFirst: jest.fn().mockResolvedValue(MOV(viejo)),
     deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
   };
-  const prisma = {
+  const prisma: Record<string, unknown> = {
     cashReconciliation: conciliaciones(status),
     ownerMovement,
     counterparty: { findFirst: jest.fn().mockResolvedValue({ id: 'cp1' }) },
   };
+  // El movimiento se escribe en transacción (con sus aplicaciones si es un pago).
+  prisma.$transaction = (fn: (tx: unknown) => unknown) => fn(prisma);
   const s = new CashService(prisma as never);
   return {
     escribe: metodo === 'addMovement' ? ownerMovement.create : ownerMovement.deleteMany,
@@ -219,7 +221,11 @@ function caja(status: Estado, metodo: 'addMovement' | 'removeMovement', viejo = 
       metodo === 'addMovement'
         ? s.addMovement(ORG, {
             date: fecha,
-            kind: 'WITHDRAWAL',
+            // Un APORTE, no un pago: mueve el saldo igual, y un pago además
+            // carga toda la caja para repartirse contra la deuda (2026-11-28),
+            // que este mock mínimo no modela. El reparto se prueba en
+            // `cash.service.spec.ts`; acá solo el candado de la fecha.
+            kind: 'CONTRIBUTION',
             amount: 10,
             concept: 'x',
             counterpartyId: 'cp1',

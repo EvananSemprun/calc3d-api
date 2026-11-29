@@ -3,6 +3,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  applyPayment,
   businessCash,
   cashEntries,
   loanBalance,
@@ -44,6 +45,7 @@ import {
   obligacionesDe,
 } from './datos-de-caja';
 import {
+  columnasDeObligacion,
   dia,
   n,
   round2,
@@ -272,18 +274,49 @@ export class CashService {
       : await this.defaultCounterparty(organizationId);
     if (!contraparte) throw new NotFoundException('No existe esa contraparte');
 
-    await this.prisma.ownerMovement.create({
-      data: {
-        organizationId,
-        date: new Date(dto.date),
-        kind: dto.kind,
-        amount: dto.amount,
-        concept: dto.concept,
-        counterpartyId: contraparte.id,
-        refundable: dto.refundable,
-        source: 'MANUAL',
-        note: dto.note ?? null,
-      },
+    /**
+     * ⚠️ UN PAGO A LA CONTRAPARTE DESCUENTA SU DEUDA, FIFO (bug del
+     * 2026-11-28). Hasta ese día este método solo creaba el movimiento y la
+     * única puerta que escribía `DebtApplication` era la conciliación: un
+     * «Pago a …» cargado a mano bajaba la caja pero quedaba ENTERO como
+     * retiro, y la pantalla decía «sacaste más de lo que pusiste» con la deuda
+     * intacta. Ahora se reparte por el MISMO camino que el faltante de una
+     * conciliación: las obligaciones de ESA contraparte hasta la fecha del
+     * pago, en el orden de `Settings`. Lo que sobra (`leftover`) no genera
+     * aplicación: eso, y solo eso, es retiro.
+     */
+    const plan =
+      dto.kind === 'WITHDRAWAL'
+        ? await (async () => {
+            const d = await cargarDatosDeCaja(this.prisma, organizationId);
+            return applyPayment(obligacionesDe(d, contraparte.id, dto.date), dto.amount, d.order);
+          })()
+        : null;
+
+    await this.prisma.$transaction(async (tx) => {
+      const movimiento = await tx.ownerMovement.create({
+        data: {
+          organizationId,
+          date: new Date(dto.date),
+          kind: dto.kind,
+          amount: dto.amount,
+          concept: dto.concept,
+          counterpartyId: contraparte.id,
+          refundable: dto.refundable,
+          source: 'MANUAL',
+          note: dto.note ?? null,
+        },
+      });
+      if (plan?.applications.length) {
+        await tx.debtApplication.createMany({
+          data: plan.applications.map((a) => ({
+            organizationId,
+            paymentId: movimiento.id,
+            amount: a.amount,
+            ...columnasDeObligacion(a.source, a.sourceId),
+          })),
+        });
+      }
     });
     return this.summary(organizationId);
   }
