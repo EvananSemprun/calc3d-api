@@ -43,6 +43,16 @@ const PEDIDO = {
   client: { name: 'Inversiones Theodora', rif: 'J-401234567', phone: '0414 1112233' },
 };
 
+const LINEA_PERSONALIZADA = {
+  description: 'Llaveros personalizados',
+  quantity: 10,
+  unit: 'u',
+  unitPrice: 2,
+  options: [{ grupo: 'Modelo', valor: 'Ficha de póker' }],
+  customNote: 'THE MONEY BAG',
+};
+const DESCRIPCION_COMPLETA = 'Llaveros personalizados · Ficha de póker · "THE MONEY BAG"';
+
 describe('Cotización para el cliente', () => {
   afterEach(() => jest.restoreAllMocks());
 
@@ -82,6 +92,17 @@ describe('Cotización para el cliente', () => {
       '$370.00',
     ]);
     expect(total).toBe('Total: $370.00');
+  });
+
+  it('la descripción lleva las opciones y la nota; una línea vieja queda igual', async () => {
+    const items = jest.spyOn(BusinessDoc.prototype, 'itemsTable');
+    const pedido = { ...PEDIDO, lines: [LINEA_PERSONALIZADA, PEDIDO.lines[0]] };
+    const service = new QuoteNoteService(orderPrismaMock(pedido) as any, identityMock as any);
+    await service.pdf(ORG, 'o1');
+
+    const [, rows] = items.mock.calls[0];
+    expect(rows[0][1]).toBe(DESCRIPCION_COMPLETA);
+    expect(rows[1][1]).toBe('Llaveros de Copa del Mundial');
   });
 
   it('un pedido con varios artículos lleva un renglón por cada uno', async () => {
@@ -176,6 +197,18 @@ describe('Nota de entrega', () => {
     expect(JSON.stringify(rows)).not.toMatch(/\$|USD/);
     expect(rows[0]).toEqual(['1', 'Llaveros de Copa del Mundial', '200', 'Unidad', 'Entrega completa']);
     expect(total).toBe('Total entregado: 200 unidades');
+  });
+
+  it('la descripción lleva las opciones y la nota; una línea vieja queda igual', async () => {
+    const items = jest.spyOn(BusinessDoc.prototype, 'itemsTable');
+    const order = { ...ORDER, lines: [LINEA_PERSONALIZADA, ORDER.lines[0]] };
+    const prisma = { order: { findFirst: jest.fn().mockResolvedValue(order) } };
+    const service = new DeliveryNoteService(prisma as any, identityMock as any);
+    await service.pdf(ORG, 'o1');
+
+    const [, rows] = items.mock.calls[0];
+    expect(rows[0][1]).toBe(DESCRIPCION_COMPLETA);
+    expect(rows[1][1]).toBe('Llaveros de Copa del Mundial');
   });
 
   it('no emite la nota de un pedido de otra organización', async () => {
