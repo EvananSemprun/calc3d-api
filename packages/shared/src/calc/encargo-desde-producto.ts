@@ -1,7 +1,7 @@
 import Decimal from 'decimal.js';
 import type { StorePriceTier } from '../schemas/store';
 import type { OrderLine } from './order';
-import { precioConTramos } from './store-pricing';
+import { precioConTramos, tramoAplicable } from './store-pricing';
 
 /**
  * Las reglas puras de un encargo armado desde productos de la tienda (2026-11-28).
@@ -88,9 +88,7 @@ function precioDeFicha(
 ): { sugerido: number; precioLista: number; tramoDesde: number | null } {
   const recargos = recargosDe(l, p);
   const base = new Decimal(p.priceUsd).plus(recargos).toNumber();
-  const aplicable = [...p.priceTiers]
-    .filter((t) => cantidad >= t.minQty)
-    .sort((a, b) => b.minQty - a.minQty)[0];
+  const aplicable = tramoAplicable(cantidad, p.priceTiers);
   return {
     sugerido: precioConTramos(base, cantidad, p.priceTiers, recargos),
     precioLista: redondear(base),
@@ -149,6 +147,7 @@ export function productosTocados(antes: OrderLine[], ahora: OrderLine[]): Set<st
 /**
  * Pone el precio sugerido en las líneas SUGERIDO cuyo producto está en `recalcular` y cuya
  * ficha existe. Nada más se toca: las ESPECIAL y las sueltas conservan su precio.
+ * Las líneas SIN `priceMode` (encargos viejos) tampoco se recalculan nunca.
  */
 export function aplicarPrecios(
   lineas: OrderLine[],
@@ -172,25 +171,28 @@ export function aplicarPrecios(
  * de la cantidad nueva). Se aplica la ficha de HOY a la cantidad ORIGINAL del producto (la
  * suma en `antes`): si eso no da el precio que la línea tenía, la ficha cambió.
  *
- * `precioAnterior[i]` es el precio de la línea `i` de `ahora` al abrir la edición
- * (`undefined` si se agregó en esta edición, que no avisa).
+ * `lineaAnterior[i]` es la línea `i` de `ahora` tal como estaba al abrir la edición (su
+ * `unitPrice` y sus `options`); `undefined` si se agregó en esta edición, que no avisa.
+ * La ficha de hoy se aplica con las opciones ORIGINALES: cambiar de tamaño es un cambio
+ * legítimo de la línea, no un cambio de la ficha.
  */
 export function cambiosDeFicha(
   antes: OrderLine[],
   ahora: OrderLine[],
-  precioAnterior: (number | undefined)[],
+  lineaAnterior: (OrderLine | undefined)[],
   productos: ProductoParaEncargo[],
 ): CambioDeFicha[] {
   const cantidadesOriginales = cantidadesPorProducto(antes);
   const cambios: CambioDeFicha[] = [];
   ahora.forEach((l, indice) => {
-    const previo = precioAnterior[indice];
-    if (l.priceMode !== 'SUGERIDO' || !l.productId || previo === undefined) return;
+    const anterior = lineaAnterior[indice];
+    if (l.priceMode !== 'SUGERIDO' || !l.productId || !anterior) return;
+    const previo = anterior.unitPrice;
     if (redondear(l.unitPrice) === redondear(previo)) return;
     const producto = productos.find((p) => p.id === l.productId);
     const cantidadOriginal = cantidadesOriginales.get(l.productId)?.toNumber() ?? 0;
     if (!producto || cantidadOriginal <= 0) return;
-    const hoyALaCantidadVieja = precioDeFicha(l, producto, cantidadOriginal).sugerido;
+    const hoyALaCantidadVieja = precioDeFicha(anterior, producto, cantidadOriginal).sugerido;
     if (redondear(hoyALaCantidadVieja) === redondear(previo)) return;
     cambios.push({
       indice,

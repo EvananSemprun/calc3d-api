@@ -191,7 +191,7 @@ describe('cambiosDeFicha', () => {
       [fichaNueva],
       'todos',
     );
-    const c = cambiosDeFicha(antes, ahora, [1.45, 1.45], [fichaNueva]);
+    const c = cambiosDeFicha(antes, ahora, antes, [fichaNueva]);
     expect(c).toHaveLength(2);
     expect(c.map((x) => [x.antes, x.despues])).toEqual([
       [1.45, 1.5],
@@ -208,18 +208,40 @@ describe('cambiosDeFicha', () => {
       'todos',
     );
     expect(ahora.map((l) => l.unitPrice)).toEqual([1.3, 1.3]);
-    expect(cambiosDeFicha(antes, ahora, [1.45, 1.45], [llaveros()])).toEqual([]);
+    expect(cambiosDeFicha(antes, ahora, antes, [llaveros()])).toEqual([]);
   });
 
   it('línea nueva (precioAnterior undefined) → no aparece', () => {
     const ahora = aplicarPrecios([antes[0], antes[1], linea({ quantity: 5 })], [fichaNueva], 'todos');
-    const c = cambiosDeFicha(antes, ahora, [1.45, 1.45, undefined], [fichaNueva]);
+    const c = cambiosDeFicha(antes, ahora, [antes[0], antes[1], undefined], [fichaNueva]);
     expect(c.map((x) => x.indice)).toEqual([0, 1]);
   });
 
   it('una línea ESPECIAL nunca avisa', () => {
     const ahora = [{ ...antes[0], priceMode: 'ESPECIAL' as const, unitPrice: 9 }];
-    expect(cambiosDeFicha(antes, ahora, [1.45], [fichaNueva])).toEqual([]);
+    expect(cambiosDeFicha(antes, ahora, [antes[0]], [fichaNueva])).toEqual([]);
+  });
+
+  it('ficha sin cambiar, una línea pasa a Grande → 0 cambios', () => {
+    const previas = [
+      linea({ quantity: 50, unitPrice: 1.45 }),
+    ];
+    const ahora = aplicarPrecios(
+      [
+        linea({
+          quantity: 50,
+          unitPrice: 1.45,
+          options: [
+            { grupo: 'Modelo', valor: 'Letra B' },
+            { grupo: 'Tamaño', valor: 'Grande' },
+          ],
+        }),
+      ],
+      [llaveros()],
+      'todos',
+    );
+    expect(ahora[0].unitPrice).toBe(1.95);
+    expect(cambiosDeFicha(previas, ahora, previas, [llaveros()])).toEqual([]);
   });
 });
 

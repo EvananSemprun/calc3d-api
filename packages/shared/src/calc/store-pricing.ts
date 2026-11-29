@@ -1,6 +1,11 @@
 import Decimal from 'decimal.js';
 import type { StorePriceTier } from '../schemas/store';
 
+/** El MAYOR tramo cuyo minQty <= qty, o null si ninguno aplica. Única definición de la regla. */
+export function tramoAplicable(qty: number, tiers: StorePriceTier[]): StorePriceTier | null {
+  return [...tiers].filter((t) => qty >= t.minQty).sort((a, b) => b.minQty - a.minQty)[0] ?? null;
+}
+
 /**
  * Precio unitario tras aplicar el MAYOR tramo cuyo minQty <= qty. Sin tramos
  * aplicables, devuelve `baseUnit`. `compareAtUsd`/Flash Sale no se tocan acá.
@@ -26,9 +31,7 @@ export function precioConTramos(
   tiers: StorePriceTier[],
   recargos: number,
 ): number {
-  const aplicable = [...tiers]
-    .filter((t) => qty >= t.minQty)
-    .sort((a, b) => b.minQty - a.minQty)[0];
+  const aplicable = tramoAplicable(qty, tiers);
   if (!aplicable) return baseUnit;
   // El precio fijo gana: es lo que el dueño escribió, no una cuenta.
   if (aplicable.unitPriceUsd !== undefined) {
