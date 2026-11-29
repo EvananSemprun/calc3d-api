@@ -199,6 +199,8 @@ const StoreProductFields = z.object({
   custom: z.boolean().default(false),
   /** Ficha técnica libre. */
   specs: z.array(StoreSpecSchema).max(20).default([]),
+  /** Texto de promoción para WhatsApp, con datos entre llaves. PRIVADO: nunca va en la API pública. */
+  promoText: z.string().max(2000).nullable().optional(),
   minQty: z.number().int().positive().default(1),
   visible: z.boolean().default(false),
   categoryId: z.string().nullable().optional(),

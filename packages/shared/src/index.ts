@@ -21,6 +21,7 @@ export * from './calc/pagador';
 export * from './calc/recarga';
 export * from './calc/filament-type-price';
 export * from './calc/store-pricing';
+export * from './calc/texto-promo';
 export * from './calc/abono-en-moneda';
 export * from './calc/conciliacion-aviso';
 export * from './calc/breakeven';
