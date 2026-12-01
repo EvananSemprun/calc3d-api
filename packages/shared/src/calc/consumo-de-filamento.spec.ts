@@ -38,6 +38,14 @@ import { consumoPorMes, MesDeInventario, RolloDelMes } from './consumo-de-filame
 const vacia = (clave: string): RolloDelMes => ({ clave, valor: 0, presente: false, pesado: false });
 const sinPesar = (clave: string): RolloDelMes => ({ clave, valor: 0, presente: true, pesado: false });
 const pesado = (clave: string, valor: number): RolloDelMes => ({ clave, valor, presente: true, pesado: true });
+/** Fase 2: rollo abierto sin pesar con gramos ESTIMADOS congelados al cerrar. */
+const estimado = (clave: string, valor: number): RolloDelMes => ({
+  clave,
+  valor,
+  presente: true,
+  pesado: false,
+  estimado: true,
+});
 const mes = (m: string, compras: number, sellados: number, abiertos: RolloDelMes[] = []): MesDeInventario => ({
   mes: m,
   compras,
@@ -476,5 +484,180 @@ describe('consumoPorMes — el telescopado (un chequeo, NO una prueba de la regl
     const compras = meses.reduce((s, x) => s + x.compras, 0);
     const ajustes = r.reduce((s, x) => s + x.ajuste, 0);
     expect(consumos).toBeCloseTo(compras - r[r.length - 1].inventarioFinal + ajustes, 6);
+  });
+});
+
+/**
+ * FASE 2 (2026-12-01): la casilla tiene CUATRO bases — vacía · sin valor (cierre viejo,
+ * $0) · estimada · pesada. Principio del spec: si la BASE cambia entre dos cierres, la
+ * diferencia de valor es AJUSTE (corrección de medición), no consumo. El ajuste se
+ * arrastra como crédito CON SIGNO y se libera después, para que el acumulado siga
+ * cerrando contra el estante honesto (misma vara que las historias de arriba).
+ *
+ * Mismo escenario base: rollos de $10, 4 comprados = $40.
+ */
+const HISTORIAS_ESTIMADAS: Historia[] = [
+  {
+    n: 'F1',
+    nombre: 'sin valor → estimado → sigue estimado → terminado (el re-cierre de noviembre)',
+    // Créditos 0, 5 (nace: valía 0 y ya se había contado), min(5,5)=5, 0.
+    // Ajustes 0, +5, 0, −5. I = 30, 35, 35, 30.
+    meses: [
+      mes('2026-08', 40, 30, [sinPesar(A)]),
+      mes('2026-09', 0, 30, [estimado(A, 5)]),
+      mes('2026-10', 0, 30, [estimado(A, 5)]),
+      mes('2026-11', 0, 30, [vacia(A)]),
+    ],
+    consumos: [10, 0, 0, 0],
+    estante: 30,
+  },
+  {
+    n: 'F2',
+    nombre: 'estimado → pesado MÁS ALTO → re-pesado → terminado',
+    // Abierto de un sellado y estimado: sin crédito. Al pesarlo cambia la base: C = 0 + (7−5) = 2.
+    // Después baja con el peso: min(2,3) = 2, y al terminarse se libera.
+    // I = 35, 37, 33, 30. Ajustes 0, +2, 0, −2.
+    meses: [
+      mes('2026-08', 40, 30, [estimado(A, 5)]),
+      mes('2026-09', 0, 30, [pesado(A, 7)]),
+      mes('2026-10', 0, 30, [pesado(A, 3)]),
+      mes('2026-11', 0, 30, [vacia(A)]),
+    ],
+    consumos: [5, 0, 4, 1],
+    estante: 30,
+  },
+  {
+    n: 'F3',
+    nombre: 'estimado → pesado MÁS BAJO → re-pesado → terminado',
+    // Cambio de base: C = 0 + (2−5) = −3 (el estimado se había quedado alto). Un crédito
+    // NEGATIVO no baja con el peso: se libera al terminarse. I = 35, 32, 31, 30.
+    // Ajustes 0, −3, 0, +3.
+    meses: [
+      mes('2026-08', 40, 30, [estimado(A, 5)]),
+      mes('2026-09', 0, 30, [pesado(A, 2)]),
+      mes('2026-10', 0, 30, [pesado(A, 1)]),
+      mes('2026-11', 0, 30, [vacia(A)]),
+    ],
+    consumos: [5, 0, 1, 4],
+    estante: 30,
+  },
+  {
+    n: 'F4',
+    nombre: 'pesado → estimado → terminado',
+    // Cambio de base: C = 0 + (5−8) = −3. I = 38, 35, 30. Ajustes 0, −3, +3.
+    meses: [
+      mes('2026-08', 40, 30, [pesado(A, 8)]),
+      mes('2026-09', 0, 30, [estimado(A, 5)]),
+      mes('2026-10', 0, 30, [vacia(A)]),
+    ],
+    consumos: [2, 0, 8],
+    estante: 30,
+  },
+  {
+    n: 'F5',
+    nombre: 'estimado → estimado: dos en uso, se termina uno (consumo normal, sin ajuste)',
+    // Misma base: lo que baja es consumo. I = 30, 25, 20. Ajustes 0, 0, 0.
+    meses: [
+      mes('2026-08', 40, 20, [estimado(A, 10)]),
+      mes('2026-09', 0, 20, [estimado(A, 5)]),
+      mes('2026-10', 0, 20, [vacia(A)]),
+    ],
+    consumos: [10, 5, 5],
+    estante: 20,
+  },
+  {
+    n: 'F6',
+    nombre: 'estimado en uso → migra a «por acabarse» estimado → terminado',
+    // El caso frecuente: sin crédito, la migración es consumo puro (5 → 1,5).
+    // I = 35, 31.5, 30.
+    meses: [
+      mes('2026-08', 40, 30, [estimado(A, 5), vacia(R)]),
+      mes('2026-09', 0, 30, [vacia(A), estimado(R, 1.5)]),
+      mes('2026-10', 0, 30, [vacia(A), vacia(R)]),
+    ],
+    consumos: [5, 3.5, 1.5],
+    estante: 30,
+  },
+  {
+    n: 'F7',
+    nombre: 'sellado → pesado al toque → estimado → terminado (nunca valió 0)',
+    // V→P sin crédito; P→E cambio de base: C = 0 + (5−10) = −5. I = 40, 40, 35, 30.
+    meses: [
+      mes('2026-08', 40, 40, [vacia(A)]),
+      mes('2026-09', 0, 30, [pesado(A, 10)]),
+      mes('2026-10', 0, 30, [estimado(A, 5)]),
+      mes('2026-11', 0, 30, [vacia(A)]),
+    ],
+    consumos: [0, 0, 0, 10],
+    estante: 30,
+  },
+];
+
+describe('consumoPorMes — fase 2: rollos estimados, con los consumos a mano', () => {
+  it.each(HISTORIAS_ESTIMADAS.map((h) => [`#${h.n} ${h.nombre}`, h] as const))('%s', (_titulo, h) => {
+    const r = consumoPorMes(h.meses);
+    expect(r.map((x) => x.consumo)).toEqual(h.consumos);
+    const compras = h.meses.reduce((s, m) => s + m.compras, 0);
+    expect(compras - h.consumos.reduce((s, c) => s + c, 0)).toBeCloseTo(h.estante, 6);
+  });
+
+  const ajustes = (n: string) =>
+    consumoPorMes(HISTORIAS_ESTIMADAS.find((x) => x.n === n)!.meses).map((x) => x.ajuste);
+
+  it('el cambio de base va al AJUSTE en el mes del cambio (F2 sube, F3 y F4 bajan)', () => {
+    expect(ajustes('F2')).toEqual([0, 2, 0, -2]);
+    expect(ajustes('F3')).toEqual([0, -3, 0, 3]);
+    expect(ajustes('F4')).toEqual([0, -3, 3]);
+  });
+
+  it('estimado → estimado y la migración estimada no generan ajuste', () => {
+    expect(ajustes('F5')).toEqual([0, 0, 0]);
+    expect(ajustes('F6')).toEqual([0, 0, 0]);
+  });
+
+  it('los contadores miden el TAMAÑO de la corrección: nace (crece) y se libera (achica)', () => {
+    const r = consumoPorMes(HISTORIAS_ESTIMADAS.find((x) => x.n === 'F3')!.meses);
+    // Septiembre nace una corrección de −3; noviembre se libera.
+    expect(r.map((x) => [x.rollosConCreditoNuevo, x.rollosConCreditoLiberado])).toEqual([
+      [0, 0],
+      [1, 0],
+      [0, 0],
+      [0, 1],
+    ]);
+  });
+
+  /**
+   * EL CASO QUE VA A PASAR PRIMERO: el dueño reabre noviembre y lo cierra con estimados,
+   * con octubre en $0 (cierre viejo). Números del cierre real: 14 en uso y 6 por acabarse.
+   * Rollo de $20: en uso al 50 % = $10, por acabarse al 15 % = $3.
+   */
+  it('re-cerrar noviembre con estimados (14 en uso, 6 por acabarse) NO da consumo negativo', () => {
+    const claves = [
+      ...Array.from({ length: 14 }, (_, i) => `f${i}:inUse`),
+      ...Array.from({ length: 6 }, (_, i) => `g${i}:running`),
+    ];
+    const r = consumoPorMes([
+      mes('2026-10', 500, 140, claves.map(sinPesar)),
+      mes(
+        '2026-11',
+        0,
+        140,
+        claves.map((k) => estimado(k, k.endsWith(':inUse') ? 10 : 3)),
+      ),
+    ]);
+    expect(r[1].ajuste).toBe(14 * 10 + 6 * 3); // 158
+    expect(r[1].consumo).toBe(0);
+    expect(r[1].inventarioFinal).toBe(140 + 158);
+    expect(r[1].rollosConCreditoNuevo).toBe(20);
+  });
+
+  it('un historial viejo (sin `estimado`) calcula exactamente lo mismo que antes', () => {
+    for (const h of HISTORIAS) {
+      const conCampo = h.meses.map((m) => ({
+        ...m,
+        abiertos: m.abiertos.map((x) => ({ ...x, estimado: false })),
+      }));
+      expect(consumoPorMes(conCampo)).toEqual(consumoPorMes(h.meses));
+    }
   });
 });

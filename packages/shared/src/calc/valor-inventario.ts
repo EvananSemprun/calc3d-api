@@ -3,21 +3,50 @@ import { D, sum, toMoney } from './money';
 /**
  * CUÁNTO VALE EN DINERO EL FILAMENTO QUE QUEDA.
  *
- * Regla del dueño, y manda sobre cualquier duda: **ante la falta de un dato,
- * vale 0 y se avisa; nunca se estima.** Por eso un rollo empezado vale lo que
- * pesa en la balanza o no vale nada: la versión anterior inventaba que un rollo
- * «en uso» valía medio rollo y uno «por acabarse» un octavo, y esa fracción no
- * salía de ningún dato. Un valor inventado se lee como una medición, y es
- * peor que un hueco declarado.
+ * Un rollo sellado vale el promedio entero; uno empezado vale lo que pesa en la
+ * balanza. Hasta la fase 2 del conteo rápido (2026-12-01) la regla del dueño era
+ * «ante la falta de un dato, vale 0; nunca se estima», y un rollo abierto que
+ * nadie pesó valía $0: el inventario de noviembre decía $175 con 20 rollos
+ * abiertos en el estante.
  *
- * Lo que no se puede valuar NO desaparece en silencio: se cuenta aparte
- * (`rollosSinPesar`, `sinPrecio`) para que el dueño vea cuánto del inventario
- * quedó afuera del total.
+ * ⚠️ **Esa regla se revirtió SOLO para los rollos abiertos sin pesar** (decisión
+ * del dueño, 2026-11-30): se ESTIMAN con una fracción del rollo por casilla (en
+ * uso 50 %, por acabarse 15 %, editables en Configuración) y los gramos estimados
+ * se CONGELAN en el conteo al cerrar (`gramosEstimados`), para que mover el % no
+ * cambie un mes ya cerrado. El peso, si está, manda. Una ficha sin ninguna compra
+ * válida sigue SIN precio y sigue avisándose: eso no se estima.
+ *
+ * Lo que no se pudo medir no desaparece en silencio: `rollosSinPesar` sigue
+ * contando los abiertos sin balanza (ahora «estimados, no pesados») y `sinPrecio`
+ * los que no tienen con qué valuarse.
  *
  * El precio de un rollo es el PROMEDIO PONDERADO de lo que se pagó
  * (`promedioPorFicha`), no el de la última compra: esto es lo que cuesta lo que
  * tienes, no lo que costaría reponerlo.
  */
+
+/** Fracciones por defecto del rollo que se estima por casilla abierta sin pesar. */
+export const FRACCION_ESTIMADA_EN_USO = 0.5;
+export const FRACCION_ESTIMADA_POR_ACABARSE = 0.15;
+
+/**
+ * Gramos ESTIMADOS de una casilla abierta, los que se congelan al cerrar.
+ *
+ * Una casilla admite pesar UN rollo: si está pesada, se estiman los demás
+ * (`rollos − 1`). `null` = no hay nada que estimar: casilla vacía, su único rollo
+ * pesado, o fracción / rollo en 0 (ahí la casilla queda «sin valor», como un
+ * cierre viejo, y no «estimada en 0»: así el consumo no la lee como una medición).
+ */
+export function gramosEstimadosDeCasilla(
+  rollos: number,
+  pesado: boolean,
+  fraccion: number,
+  gramosDelRollo: number,
+): number | null {
+  const sinPesar = rollos - (pesado ? 1 : 0);
+  if (sinPesar <= 0 || !(fraccion > 0) || !(gramosDelRollo > 0)) return null;
+  return Math.round(D(sinPesar).times(fraccion).times(gramosDelRollo).toNumber());
+}
 
 export interface CompraParaPromedio {
   materialId: string;
@@ -82,8 +111,13 @@ export interface FichaValorizable {
   materialId: string;
   /** Rollos sellados (valen el promedio entero). */
   sealed: number;
-  /** Rollos abiertos que nadie pesó: no hay dato, valen 0 y se avisan. */
+  /** Rollos abiertos que nadie pesó. Valen lo ESTIMADO (`gramosEstimados`), o 0 sin él. */
   abiertosSinPesar: number;
+  /**
+   * Gramos estimados congelados de los abiertos sin pesar de la ficha (fase 2).
+   * Ausente o 0 = cierre viejo o nada que estimar: esos rollos valen 0, como antes.
+   */
+  gramosEstimados?: number;
   pesados: RolloPesado[];
   /**
    * Promedio de un rollo entero (`promedioPorFicha`). `null` = ninguna compra
@@ -97,8 +131,10 @@ export interface FichaValorizable {
 export interface ValorDelInventario {
   sellados: number;
   abiertosPesados: number;
+  /** Lo que valen los abiertos sin pesar por su estimado congelado (fase 2). */
+  abiertosEstimados: number;
   total: number;
-  /** ROLLOS (no dinero) abiertos que valen 0 por no tener un peso utilizable. */
+  /** ROLLOS (no dinero) abiertos sin un peso utilizable: valen su estimado, o 0 si no lo hay. */
   rollosSinPesar: number;
   /** ROLLOS (no dinero) que no se pudieron valorar por no tener precio. */
   sinPrecio: number;
@@ -107,6 +143,7 @@ export interface ValorDelInventario {
 export function valorDelInventario(fichas: FichaValorizable[]): ValorDelInventario {
   const sellados = [];
   const abiertos = [];
+  const estimados = [];
   let rollosSinPesar = 0;
   let sinPrecio = 0;
 
@@ -118,6 +155,9 @@ export function valorDelInventario(fichas: FichaValorizable[]): ValorDelInventar
     const promedio = D(f.promedioDelRollo);
     sellados.push(promedio.times(f.sealed));
     rollosSinPesar += f.abiertosSinPesar;
+    if ((f.gramosEstimados ?? 0) > 0 && f.gramosDelRollo > 0) {
+      estimados.push(D(f.gramosEstimados as number).times(promedio).div(f.gramosDelRollo));
+    }
 
     for (const r of f.pesados) {
       const neto = D(r.pesoEnBalanza).minus(r.pesoDelCarrete);
@@ -145,10 +185,12 @@ export function valorDelInventario(fichas: FichaValorizable[]): ValorDelInventar
 
   const vSellados = sum(sellados);
   const vAbiertos = sum(abiertos);
+  const vEstimados = sum(estimados);
   return {
     sellados: toMoney(vSellados),
     abiertosPesados: toMoney(vAbiertos),
-    total: toMoney(vSellados.plus(vAbiertos)),
+    abiertosEstimados: toMoney(vEstimados),
+    total: toMoney(vSellados.plus(vAbiertos).plus(vEstimados)),
     rollosSinPesar,
     sinPrecio,
   };

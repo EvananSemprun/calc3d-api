@@ -1,4 +1,9 @@
-import { promedioPorFicha, valorDelInventario, FichaValorizable } from './valor-inventario';
+import {
+  gramosEstimadosDeCasilla,
+  promedioPorFicha,
+  valorDelInventario,
+  FichaValorizable,
+} from './valor-inventario';
 
 const dia = (s: string) => new Date(`${s}T00:00:00.000Z`);
 const HASTA = dia('2026-12-01');
@@ -78,7 +83,14 @@ const ficha = (p: Partial<FichaValorizable>): FichaValorizable => ({
 describe('valorDelInventario', () => {
   it('un rollo sellado vale el promedio entero', () => {
     const v = valorDelInventario([ficha({ sealed: 3 })]);
-    expect(v).toEqual({ sellados: 60, abiertosPesados: 0, total: 60, rollosSinPesar: 0, sinPrecio: 0 });
+    expect(v).toEqual({
+      sellados: 60,
+      abiertosPesados: 0,
+      abiertosEstimados: 0,
+      total: 60,
+      rollosSinPesar: 0,
+      sinPrecio: 0,
+    });
   });
 
   it('un rollo pesado vale (balanza − carrete) × promedio / gramosDelRollo', () => {
@@ -148,5 +160,69 @@ describe('valorDelInventario', () => {
     expect(v.abiertosPesados).toBe(20.4);
     expect(v.total).toBe(20.4);
     expect(v.rollosSinPesar).toBe(0);
+  });
+});
+
+/**
+ * FASE 2 (2026-12-01): un rollo abierto que nadie pesó deja de valer 0. Se ESTIMA
+ * (en uso 50 %, por acabarse 15 %, configurable) y los gramos estimados se congelan
+ * al cerrar. El peso, si está, manda; una ficha sin precio sigue sin precio.
+ */
+describe('gramosEstimadosDeCasilla', () => {
+  it('estima los rollos sin pesar: 2 en uso al 50 % de 1000 g = 1000 g', () => {
+    expect(gramosEstimadosDeCasilla(2, false, 0.5, 1000)).toBe(1000);
+  });
+
+  it('con uno pesado estima SOLO el resto: 2 en uso, uno pesado → 500 g', () => {
+    expect(gramosEstimadosDeCasilla(2, true, 0.5, 1000)).toBe(500);
+  });
+
+  it('redondea al gramo: 1 por acabarse al 15 % de 1000 g = 150 g; de 333 g = 50 g', () => {
+    expect(gramosEstimadosDeCasilla(1, false, 0.15, 1000)).toBe(150);
+    expect(gramosEstimadosDeCasilla(1, false, 0.15, 333)).toBe(50);
+  });
+
+  it('sin nada que estimar devuelve null, no 0: casilla vacía o su único rollo pesado', () => {
+    expect(gramosEstimadosDeCasilla(0, false, 0.5, 1000)).toBeNull();
+    expect(gramosEstimadosDeCasilla(1, true, 0.5, 1000)).toBeNull();
+  });
+
+  it('con fracción 0 o rollo de 0 g NO estima (queda «sin valor», no «estimado en 0»)', () => {
+    expect(gramosEstimadosDeCasilla(1, false, 0, 1000)).toBeNull();
+    expect(gramosEstimadosDeCasilla(1, false, 0.5, 0)).toBeNull();
+  });
+});
+
+describe('valorDelInventario — los gramos estimados', () => {
+  it('se valúan al promedio y van a abiertosEstimados: 500 g de 1000 a $20 = $10', () => {
+    const v = valorDelInventario([ficha({ abiertosSinPesar: 1, gramosEstimados: 500 })]);
+    expect(v.abiertosEstimados).toBe(10);
+    expect(v.total).toBe(10);
+    // Sigue contando como no pesado: el aviso de «pesa para que sea exacto» no se apaga.
+    expect(v.rollosSinPesar).toBe(1);
+  });
+
+  it('las tres partes suman el total', () => {
+    const v = valorDelInventario([
+      ficha({
+        sealed: 1,
+        abiertosSinPesar: 1,
+        gramosEstimados: 150,
+        pesados: [{ pesoEnBalanza: 750, pesoDelCarrete: 250 }],
+      }),
+    ]);
+    expect([v.sellados, v.abiertosPesados, v.abiertosEstimados, v.total]).toEqual([20, 10, 3, 33]);
+  });
+
+  it('una ficha sin precio no estima: sus rollos siguen en sinPrecio', () => {
+    const v = valorDelInventario([ficha({ promedioDelRollo: null, abiertosSinPesar: 1, gramosEstimados: 500 })]);
+    expect(v.abiertosEstimados).toBe(0);
+    expect(v.sinPrecio).toBe(1);
+  });
+
+  it('con gramosDelRollo en 0 no divide por cero', () => {
+    const v = valorDelInventario([ficha({ gramosDelRollo: 0, abiertosSinPesar: 1, gramosEstimados: 500 })]);
+    expect(v.abiertosEstimados).toBe(0);
+    expect(Number.isFinite(v.total)).toBe(true);
   });
 });

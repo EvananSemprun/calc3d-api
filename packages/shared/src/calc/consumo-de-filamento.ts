@@ -58,6 +58,26 @@ export interface RolloDelMes {
    */
   presente: boolean;
   pesado: boolean;
+  /**
+   * Fase 2 (2026-12-01): el rollo NO está pesado pero tiene gramos ESTIMADOS
+   * congelados en el cierre, así que vale algo. Ausente o `false` = cierre viejo
+   * (sin pesar vale 0), y el cálculo es exactamente el de antes.
+   */
+  estimado?: boolean;
+}
+
+/**
+ * La BASE con la que se valuó una casilla. El principio del ajuste (spec de la
+ * fase 2): si la base CAMBIA entre dos cierres, la diferencia de valor es una
+ * corrección de MEDICIÓN (ajuste); si es la misma, es consumo.
+ */
+type Base = 'vacia' | 'sinValor' | 'estimada' | 'pesada';
+
+function baseDe(r: RolloDelMes | undefined): Base {
+  if (!r || !r.presente) return 'vacia';
+  if (r.pesado) return 'pesada';
+  if (r.estimado) return 'estimada';
+  return 'sinValor';
 }
 
 export interface MesDeInventario {
@@ -124,19 +144,25 @@ const inventarioDe = (m: MesDeInventario) =>
  *
  * ## El crédito, regla por regla
  *
- * Para cada casilla (`clave`), con `v` = su valor de este mes:
+ * Para cada casilla (`clave`), con `v` = su valor de este mes y su BASE
+ * (*vacía* · *sin valor* · *estimada* · *pesada*, ver `baseDe`):
  *
- * 1. `credito = 0` si la casilla está **vacía** (`!presente`) o el rollo **no
- *    está pesado**. Un rollo sin pesar vale 0 y ya se dio por consumido: no hay
- *    nada reservado.
- * 2. `credito = v` **solo** cuando el mes anterior tenía el rollo **presente y
- *    sin pesar** y este mes está pesado. Ahí NACE el crédito: ese valor ya se
- *    contó como consumo y hay que reconocerlo de vuelta.
- * 3. Mientras siga pesado, `credito = min(credito_anterior, v)`: baja con el
- *    peso y **nunca sube**. Un rollo que se abrió de un sellado y se pesó en el
- *    acto entra por acá con `credito_anterior = 0`, así que su crédito es 0 — y
- *    por eso NO fabrica un gasto fantasma.
+ * 1. `credito = 0` si la casilla está **vacía** o **sin valor** (cierre viejo:
+ *    sin pesar valía 0 y ya se dio por consumido). Lo pendiente se libera.
+ * 2. **Cambio de base** desde una casilla NO vacía (sin valor → estimada/pesada,
+ *    estimada ↔ pesada): `credito = credito_anterior + (v − v_anterior)`. La
+ *    diferencia es una corrección de MEDICIÓN y va entera al ajuste del mes
+ *    (principio de la fase 2, 2026-12-01). Desde «sin valor» da `v`: ahí NACE
+ *    el crédito de siempre. Puede quedar NEGATIVO (el estimado era alto).
+ * 3. **Misma base** (o venía vacía): `credito = min(credito_anterior, v)`: baja
+ *    con el valor y **nunca sube**. Un rollo que se abrió de un sellado entra por
+ *    acá con crédito 0 — y por eso NO fabrica un gasto fantasma. Un crédito
+ *    negativo ya es menor que `v`, así que se conserva hasta vaciarse.
  * 4. `ajuste(mes) = Σ_claves (credito_mes − credito_mes_anterior)`.
+ *
+ * Costo aceptado (spec): el mes en que una casilla cambia de base, lo que de
+ * verdad se gastó de ESE rollo ese mes queda dentro del ajuste, no del consumo.
+ * Preferible a un consumo negativo falso.
  *
  * Una clave que este mes **no viene en la lista** (la ficha no tiene fila de
  * conteo) se trata como vacía: su crédito cae a 0 y aporta su delta negativo.
@@ -173,7 +199,7 @@ export function consumoPorMes(meses: MesDeInventario[]): ConsumoDelMes[] {
   const ordenados = [...meses].sort((a, b) => (a.mes < b.mes ? -1 : a.mes > b.mes ? 1 : 0));
   const resultado: ConsumoDelMes[] = [];
 
-  /** Crédito pendiente por casilla al cierre del mes anterior. Solo guarda los > 0. */
+  /** Crédito pendiente por casilla al cierre del mes anterior (con signo). Solo guarda los ≠ 0. */
   let creditos = new Map<string, Decimal>();
   let previo: MesDeInventario | null = null;
 
@@ -189,32 +215,38 @@ export function consumoPorMes(meses: MesDeInventario[]): ConsumoDelMes[] {
     for (const r of actual.abiertos) {
       const antes = delPrevio.get(r.clave);
       const creditoAntes = creditos.get(r.clave) ?? D(0);
+      const base = baseDe(r);
+      const baseAntes = baseDe(antes);
       let credito: Decimal;
-      if (!r.presente || !r.pesado) {
-        // (1) Vacía o sin pesar: nada reservado.
-        // ⚠️ El `!r.presente` de ACÁ es defensivo y NO es el que sostiene los tres
-        // estados: su único productor (`valuarConteo`) emite `presente: false`
-        // siempre con `pesado: false`, así que `!r.pesado` ya lo cubre. Verificado
-        // por mutación: borrarlo tumba **0** tests, y no es un test que falte — es
-        // un estado que el contrato no produce (lo fija el `toEqual` de
-        // `consumo.service.spec.ts` sobre `abiertos`). Se queda para que un dato
-        // contradictorio («casilla vacía que igual reporta valor») degrade por el
-        // lado seguro. **El guardián de los tres estados es el `antes.presente` de
-        // la regla (2)**, y ese sí: mutarlo tumba 4.
+      if (base === 'vacia' || base === 'sinValor') {
+        // (1) Vacía o sin valor: nada reservado (y un crédito pendiente se libera).
         credito = D(0);
-      } else if (antes && antes.presente && !antes.pesado) {
-        credito = D(r.valor); // (2) venía presente y sin pesar: NACE el crédito
+      } else if (baseAntes !== 'vacia' && baseAntes !== base) {
+        // (2) CAMBIO DE BASE (sin valor → estimada/pesada, estimada ↔ pesada): la
+        // diferencia de valor es una corrección de MEDICIÓN, no consumo. Va al ajuste
+        // y se arrastra con signo para que el acumulado siga cerrando contra el
+        // estante honesto. Desde «sin valor» el crédito previo es 0 y el valor previo
+        // 0, así que NACE en `v`: es la regla de siempre (y el re-cierre de noviembre).
+        // ⚠️ El guardián de los estados es el `baseAntes !== 'vacia'`: con una casilla
+        // vacía leída como cambio de base, un rollo abierto de un sellado fabricaría
+        // crédito (el gasto fantasma de la historia 7).
+        credito = creditoAntes.plus(D(r.valor).minus(antes?.valor ?? 0));
       } else {
-        credito = Decimal.min(creditoAntes, D(r.valor)); // (3) sigue pesado: baja con el peso
+        // (3) Misma base (o la casilla venía vacía): el crédito baja con el valor y
+        // nunca sube. Un crédito NEGATIVO (el estimado se había quedado alto) ya es
+        // menor que cualquier valor, así que `min` lo conserva tal cual: se libera
+        // recién cuando la casilla se vacía o queda sin valor (historia F3).
+        credito = Decimal.min(creditoAntes, D(r.valor));
       }
-      if (credito.gt(0)) siguientes.set(r.clave, credito);
-      if (credito.gt(creditoAntes)) nuevos += 1;
-      else if (credito.lt(creditoAntes)) liberados += 1;
+      if (!credito.isZero()) siguientes.set(r.clave, credito);
+      // Los contadores miden el TAMAÑO de la corrección pendiente, no su signo.
+      if (credito.abs().gt(creditoAntes.abs())) nuevos += 1;
+      else if (credito.abs().lt(creditoAntes.abs())) liberados += 1;
     }
 
     // Una clave que este mes no viene en la lista cuenta como vacía: su crédito cae a 0.
     const enElMes = new Set(actual.abiertos.map((r) => r.clave));
-    for (const [clave, c] of creditos) if (!enElMes.has(clave) && c.gt(0)) liberados += 1;
+    for (const [clave, c] of creditos) if (!enElMes.has(clave) && !c.isZero()) liberados += 1;
 
     const ajuste = sum([...siguientes.values()]).minus(sum([...creditos.values()]));
 

@@ -257,6 +257,13 @@ export const SettingsUpdateSchema = z
   businessSigner: z.string().optional().nullable(),
   /** Piso de margen (markup, fracción) bajo el cual un producto dispara alerta. */
   productAlertMinMarginPct: z.number().min(0).optional(),
+  /**
+   * Fase 2 del conteo rápido: qué fracción de un rollo se estima para un rollo
+   * abierto que nadie pesó (0.5 = medio rollo). Se CONGELA en gramos al cerrar
+   * el mes: cambiarla solo mueve cierres futuros. El peso, si está, manda.
+   */
+  filamentoEstimadoEnUso: z.number().min(0).max(1).optional(),
+  filamentoEstimadoPorAcabarse: z.number().min(0).max(1).optional(),
   /** Cada cuánto conviene conciliar. Es un RECORDATORIO: no bloquea nada. */
   reconciliationFrequency: z.enum(['NONE', 'WEEKLY', 'BIWEEKLY', 'MONTHLY']).optional(),
   /** 1 = lunes … 7 = domingo. Solo aplica con WEEKLY/BIWEEKLY. */
