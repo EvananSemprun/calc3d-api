@@ -16,6 +16,7 @@ describe('conteoDeStockPendiente: cuándo avisa', () => {
       mes: '2026-09',
       ultimoCerrado: '2026-08',
       meses: 1,
+      alCierre: false,
     });
   });
 
@@ -29,6 +30,7 @@ describe('conteoDeStockPendiente: cuándo avisa', () => {
       mes: '2026-09',
       ultimoCerrado: '2026-06',
       meses: 3,
+      alCierre: false,
     });
   });
 
@@ -37,6 +39,7 @@ describe('conteoDeStockPendiente: cuándo avisa', () => {
       mes: '2026-12',
       ultimoCerrado: '2026-11',
       meses: 1,
+      alCierre: false,
     });
   });
 });
@@ -83,11 +86,12 @@ describe('conteoDeStockPendiente: el "hoy" es un parámetro', () => {
    * `cashChainCuts`, `facturasAtrasadas`, `preciosPorTipo` y `campaignLifecycle`.
    */
   it('el mismo libro avisa o no según el día que se le pase', () => {
-    expect(conteoDeStockPendiente('2026-09', '2026-10-31')).toBeNull();
+    expect(conteoDeStockPendiente('2026-09', '2026-10-30')).toBeNull();
     expect(conteoDeStockPendiente('2026-09', '2026-11-01')).toEqual({
       mes: '2026-10',
       ultimoCerrado: '2026-09',
       meses: 1,
+      alCierre: false,
     });
   });
 
@@ -100,5 +104,63 @@ describe('conteoDeStockPendiente: el "hoy" es un parámetro', () => {
 
   it('un mes de cierre inválido LANZA: comparar textos dejaría entrar un 2026-13', () => {
     expect(() => conteoDeStockPendiente('2026-13', '2026-10-10')).toThrow();
+  });
+});
+
+describe('conteoDeStockPendiente: el ÚLTIMO día del mes ya avisa (2026-11-30)', () => {
+  // El cierre se permite desde el último día (`canCloseMonth`): el aviso llega justo
+  // cuando ya se puede cerrar, no al día siguiente.
+  it('el último día del mes en curso avisa ese mes', () => {
+    expect(conteoDeStockPendiente('2026-10', '2026-11-30')).toEqual({
+      mes: '2026-11',
+      ultimoCerrado: '2026-10',
+      meses: 1,
+      alCierre: true,
+    });
+  });
+
+  it('el día anterior al último no avisa nada', () => {
+    expect(conteoDeStockPendiente('2026-10', '2026-11-29')).toBeNull();
+  });
+
+  it('al día siguiente sigue la regla de siempre', () => {
+    expect(conteoDeStockPendiente('2026-10', '2026-12-01')).toEqual({
+      mes: '2026-11',
+      ultimoCerrado: '2026-10',
+      meses: 1,
+      alCierre: false,
+    });
+  });
+
+  it('el último día con el mes anterior también sin cerrar cuenta los dos', () => {
+    expect(conteoDeStockPendiente('2026-09', '2026-11-30')).toEqual({
+      mes: '2026-11',
+      ultimoCerrado: '2026-09',
+      meses: 2,
+      alCierre: true,
+    });
+  });
+
+  it('con el mes en curso ya cerrado el último día, no avisa', () => {
+    expect(conteoDeStockPendiente('2026-11', '2026-11-30')).toBeNull();
+  });
+
+  it('febrero bisiesto: el 29 es el último día', () => {
+    expect(conteoDeStockPendiente('2028-01', '2028-02-29')).toEqual({
+      mes: '2028-02',
+      ultimoCerrado: '2028-01',
+      meses: 1,
+      alCierre: true,
+    });
+    expect(conteoDeStockPendiente('2028-01', '2028-02-28')).toBeNull();
+  });
+
+  it('el 31 de octubre, con octubre sin cerrar, ya avisa octubre', () => {
+    expect(conteoDeStockPendiente('2026-09', '2026-10-31')).toEqual({
+      mes: '2026-10',
+      ultimoCerrado: '2026-09',
+      meses: 1,
+      alCierre: true,
+    });
   });
 });

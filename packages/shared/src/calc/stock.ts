@@ -400,12 +400,21 @@ export function monthsBefore(day: string, months: number): string {
 
 /** Lo que falta contar, con lo que hace falta para redactar el aviso. */
 export interface ConteoPendiente {
-  /** El mes que toca contar: el ANTERIOR al de `hoy` (`AAAA-MM`). */
+  /**
+   * El mes que toca contar (`AAAA-MM`): el ANTERIOR al de `hoy`, o el EN CURSO si
+   * hoy es su último día (`alCierre`).
+   */
   mes: string;
   /** El último mes que SÍ se cerró (`AAAA-MM`). */
   ultimoCerrado: string;
   /** Cuántos meses quedaron sin cerrar, contando `mes`. */
   meses: number;
+  /**
+   * true = `mes` es el EN CURSO y hoy es su último día: ya se puede cerrar
+   * (`canCloseMonth`) y el aviso llega justo entonces, no al día siguiente
+   * (decisión del dueño, 2026-11-30). false = `mes` ya terminó.
+   */
+  alCierre: boolean;
 }
 
 /**
@@ -438,13 +447,19 @@ export function conteoDeStockPendiente(
   if (ultimoMesCerrado == null) return null;
   // Valida los dos meses: lanza si alguno no existe en el calendario.
   const cerrado = monthStart(ultimoMesCerrado);
-  const mes = previousMonth(hoy.slice(0, 7));
+  // El último día del mes en curso ese mes ya se puede cerrar: el pendiente es ÉL.
+  // `monthCloseDay` es la MISMA regla que `canCloseMonth`, así el aviso no puede
+  // llegar un día en que el botón de cerrar todavía esté deshabilitado.
+  const enCurso = hoy.slice(0, 7);
+  const alCierre = hoy === monthCloseDay(enCurso);
+  const mes = alCierre ? enCurso : previousMonth(enCurso);
   if (monthKey(cerrado) >= mes) return null;
 
   return {
     mes,
     ultimoCerrado: monthKey(cerrado),
     meses: mesesEntre(monthKey(cerrado), mes),
+    alCierre,
   };
 }
 
