@@ -2,6 +2,9 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import {
   businessDateKey,
   canCloseMonth,
+  FRACCION_ESTIMADA_EN_USO,
+  FRACCION_ESTIMADA_POR_ACABARSE,
+  gramosEstimadosDeCasilla,
   fichasSinUso,
   monthCloseDay,
   monthConsumption,
@@ -49,6 +52,8 @@ interface CountRow {
   runningCarreteTipoId?: string | null;
   runningCarretePeso?: number | null;
   runningGramos?: number | null;
+  inUseGramosEstimados?: number | null;
+  runningGramosEstimados?: number | null;
 }
 
 /** Lo que se guarda de una casilla abierta: el juego de cuatro datos, todo null = sin pesar. */
@@ -485,8 +490,13 @@ export class FilamentService {
 
         const materiales = await tx.material.findMany({
           where: { organizationId },
-          select: { id: true, name: true },
+          select: { id: true, name: true, rollGrams: true },
         });
+        // Fase 2: la fracción con que se estima un rollo abierto sin pesar se lee AHORA y
+        // se congela en gramos; moverla mañana en Configuración no toca este mes.
+        const ajustes = await tx.settings.findUnique({ where: { organizationId } });
+        const fraccionEnUso = ajustes?.filamentoEstimadoEnUso ?? FRACCION_ESTIMADA_EN_USO;
+        const fraccionPorAcabarse = ajustes?.filamentoEstimadoPorAcabarse ?? FRACCION_ESTIMADA_POR_ACABARSE;
         const nombres = new Map(materiales.map((m) => [m.id, m.name]));
         const vistos = new Set<string>();
         for (const c of dto.counts) {
@@ -557,6 +567,21 @@ export class FilamentService {
             runningCarreteTipoId: running.carreteTipoId,
             runningCarretePeso: running.carretePeso,
             runningGramos: running.gramos,
+            // ⚠️ El estimado cubre SOLO los rollos sin peso de la casilla (con uno pesado,
+            // los demás). Se recalcula en cada cierre con la fracción de hoy: re-cerrar un
+            // mes reabierto es la forma pedida de aplicarle la estimación (noviembre).
+            inUseGramosEstimados: gramosEstimadosDeCasilla(
+              partes.inUse,
+              inUse.gramos !== null,
+              fraccionEnUso,
+              Number(m.rollGrams),
+            ),
+            runningGramosEstimados: gramosEstimadosDeCasilla(
+              partes.running,
+              running.gramos !== null,
+              fraccionPorAcabarse,
+              Number(m.rollGrams),
+            ),
           };
           await tx.stockCount.upsert({
             where: { materialId_month: { materialId: m.id, month } },
@@ -637,6 +662,7 @@ export class FilamentService {
           materialId: c.materialId,
           sealed: c.sealed,
           abiertosSinPesar: c.inUse + c.running - pesados.length,
+          gramosEstimados: gramosEstimadosDe(c),
           pesados: pesados.map((x) => ({ pesoEnBalanza: x.balanza as number, pesoDelCarrete: x.carrete as number })),
           promedioDelRollo: promedios.get(c.materialId) ?? null,
           gramosDelRollo: gramosDelRollo.get(c.materialId) ?? 0,
@@ -719,6 +745,7 @@ export class FilamentService {
           materialId: c.materialId,
           sealed: c.sealed,
           abiertosSinPesar: c.inUse + c.running - pesados.length,
+          gramosEstimados: gramosEstimadosDe(c),
           // Los gramos ya son el neto congelado: el «carrete» que se descuenta es 0.
           pesados: pesados.map((x) => ({ pesoEnBalanza: x.gramos as number, pesoDelCarrete: 0 })),
           promedioDelRollo: promedios.get(c.materialId) ?? null,
@@ -897,6 +924,11 @@ function casillasDe(c: CountRow) {
     { casilla: 'inUse' as const, rollos: c.inUse, gramos: c.inUseGramos ?? null },
     { casilla: 'running' as const, rollos: c.running, gramos: c.runningGramos ?? null },
   ];
+}
+
+/** Gramos estimados congelados de la ficha (las dos casillas). null = cierre viejo: 0. */
+function gramosEstimadosDe(c: CountRow): number {
+  return (c.inUseGramosEstimados ?? 0) + (c.runningGramosEstimados ?? 0);
 }
 
 /**

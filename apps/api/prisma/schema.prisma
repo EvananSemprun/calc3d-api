@@ -262,6 +262,10 @@ model Settings {
   // Piso de margen (markup, fracción) bajo el cual un producto del catálogo
   // dispara alerta de rentabilidad al recostear con precios/tasa de hoy.
   productAlertMinMarginPct Float @default(0.15)
+  /// Fase 2 del conteo rápido (2026-12-01): fracción de un rollo que se estima para un
+  /// rollo abierto que nadie pesó, por casilla. Se congela en gramos al cerrar el mes.
+  filamentoEstimadoEnUso       Float @default(0.5)
+  filamentoEstimadoPorAcabarse Float @default(0.15)
 
   /// Frecuencia SUGERIDA de conciliación. Es un recordatorio y una etiqueta:
   /// NO bloquea conciliar cualquier día.
@@ -344,6 +348,13 @@ model StockCount {
   runningCarreteTipoId String?
   runningCarretePeso   Int?
   runningGramos        Int?
+
+  // Fase 2 del conteo rápido (2026-12-01): los gramos ESTIMADOS de los rollos abiertos
+  // SIN PESAR de cada casilla (rollos sin pesar × fracción × rollGrams), congelados al
+  // cerrar con la fracción de Configuración de ese momento. null = cierre anterior a la
+  // fase 2 o nada que estimar: esos rollos valen 0, como antes.
+  inUseGramosEstimados   Int?
+  runningGramosEstimados Int?
 
   /// El conteo se importó del Excel sin saber la marca del rollo. Se apaga al
   /// moverlo al material correcto.

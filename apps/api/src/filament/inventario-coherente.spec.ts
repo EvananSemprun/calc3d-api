@@ -25,7 +25,14 @@ describe('summary().valor lee los gramos congelados y el promedio ponderado', ()
     const r = await filamento.summary(ORG, '2026-10');
 
     // 4 sellados × $10 + 500 g × $10 / 1000 g = $45. Con `pesados: []` daría 40 y 1 sin pesar.
-    expect(r.valor).toEqual({ sellados: 40, abiertosPesados: 5, total: 45, rollosSinPesar: 0, sinPrecio: 0 });
+    expect(r.valor).toEqual({
+      sellados: 40,
+      abiertosPesados: 5,
+      abiertosEstimados: 0,
+      total: 45,
+      rollosSinPesar: 0,
+      sinPrecio: 0,
+    });
 
     // La MISMA cifra que usa la ganancia para octubre.
     const octubre = (await consumo.mesesDeInventario(ORG, { ahora: AHORA })).find((m) => m.mes === '2026-10')!;

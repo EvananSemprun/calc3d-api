@@ -30,11 +30,12 @@ interface Fila extends Record<string, unknown> {
 }
 
 /** Una base en memoria con lo justo que lee y escribe el cierre. */
-function fake(opciones: { materiales?: Fila[]; compras?: Fila[]; tipos?: Fila[] } = {}) {
+function fake(opciones: { materiales?: Fila[]; compras?: Fila[]; tipos?: Fila[]; ajustes?: Fila | null } = {}) {
   const materiales = opciones.materiales ?? [
-    { id: 'm1', organizationId: ORG, name: 'PLA Negro', rollGrams: 1000 },
-    { id: 'm2', organizationId: ORG, name: 'PLA Blanco', rollGrams: 1000 },
-    { id: 'm3', organizationId: ORG, name: 'PETG Rojo', rollGrams: 1000 },
+    // `type`/`color`/`status`/`createdAt` los lee `summary()` (reposición y fichas sin uso).
+    { id: 'm1', organizationId: ORG, name: 'PLA Negro', rollGrams: 1000, type: 'PLA', color: 'Negro', status: 'ACTIVE', createdAt: D('2026-01-01') },
+    { id: 'm2', organizationId: ORG, name: 'PLA Blanco', rollGrams: 1000, type: 'PLA', color: 'Blanco', status: 'ACTIVE', createdAt: D('2026-01-01') },
+    { id: 'm3', organizationId: ORG, name: 'PETG Rojo', rollGrams: 1000, type: 'PETG', color: 'Rojo', status: 'ACTIVE', createdAt: D('2026-01-01') },
     // De OTRA organización: existen en la misma base, pero no son de ORG.
     { id: 'mB', organizationId: OTRA, name: 'PLA de la otra', rollGrams: 1000 },
   ];
@@ -47,6 +48,8 @@ function fake(opciones: { materiales?: Fila[]; compras?: Fila[]; tipos?: Fila[] 
   const compras: Fila[] = opciones.compras ?? [];
   const conteos: Fila[] = [];
   const meses: Fila[] = [];
+  /** Mutable: un test puede mover el % después de cerrar. */
+  const ajustes = { fila: opciones.ajustes ?? null };
   let ids = 0;
 
   const mismoMes = (a: unknown, b: unknown) => (a as Date).getTime() === (b as Date).getTime();
@@ -95,9 +98,18 @@ function fake(opciones: { materiales?: Fila[]; compras?: Fila[]; tipos?: Fila[] 
         },
       ),
     },
+    // Fase 2: la fracción del rollo estimado. Sin fila, el cierre usa 50 % y 15 %.
+    settings: {
+      findUnique: jest.fn(async () => ajustes.fila),
+    },
     stockMonth: {
       findMany: jest.fn(async ({ where }: { where: { organizationId: string } }) =>
         meses.filter((m) => m.organizationId === where.organizationId && m.closedAt),
+      ),
+      findFirst: jest.fn(async ({ where }: { where: { organizationId: string } }) =>
+        [...meses]
+          .filter((m) => m.organizationId === where.organizationId && m.closedAt)
+          .sort((a, b) => (b.month as Date).getTime() - (a.month as Date).getTime())[0] ?? null,
       ),
       findUnique: jest.fn(async ({ where }: { where: { organizationId_month: { organizationId: string; month: Date } } }) =>
         meses.find((m) => m.organizationId === where.organizationId_month.organizationId && mismoMes(m.month, where.organizationId_month.month)) ?? null,
@@ -126,7 +138,7 @@ function fake(opciones: { materiales?: Fila[]; compras?: Fila[]; tipos?: Fila[] 
     },
     $transaction: jest.fn(async (cb: (tx: unknown) => unknown): Promise<unknown> => cb(prisma)),
   };
-  return { prisma, tipos, conteos, meses, servicio: new FilamentService(prisma as never, new ConsumoService(prisma as never)) };
+  return { prisma, tipos, conteos, meses, ajustes, servicio: new FilamentService(prisma as never, new ConsumoService(prisma as never)) };
 }
 
 const compra = (id: string, materialId: string, quantity: number, amount: number, fecha: string) => ({
@@ -610,5 +622,96 @@ describe('Reabrir muestra lo ya pesado (pesosGuardados) y re-cerrar no mueve un 
       AL_CIERRE,
     );
     expect((await fila(servicio, 'm1')).pesosGuardados.inUse).toEqual({ pesoBalanza: 650, carreteTipoId: null });
+  });
+});
+
+/**
+ * FASE 2 DEL CONTEO RÁPIDO (2026-12-01): un rollo abierto que nadie pesó deja de valer 0.
+ * Al cerrar se CONGELAN sus gramos estimados (rollos sin peso × fracción × rollGrams), con
+ * la fracción de Configuración de ESE momento (50 % en uso, 15 % por acabarse por defecto).
+ * Números clavados a mano: rollo de 1000 g a $20 (una compra de 2 rollos por $40).
+ */
+describe('El cierre estima y congela los rollos abiertos sin pesar', () => {
+  const conCompra = () => [compra('e1', 'm1', 2, 40, '2026-08-10')];
+
+  it('congela los gramos estimados por casilla: 1 en uso → 500 g, 1 por acabarse → 150 g', async () => {
+    const { servicio, conteos } = fake({ compras: conCompra() });
+    await servicio.closeMonth(ORG, cierre([{ materialId: 'm1', inUse: 1, running: 1 }]), AL_CIERRE);
+
+    expect(conteoDe(conteos, 'm1')).toMatchObject({ inUseGramosEstimados: 500, runningGramosEstimados: 150 });
+    // Una ficha sin rollos abiertos no estima nada: null, no 0.
+    expect(conteoDe(conteos, 'm2')).toMatchObject({ inUseGramosEstimados: null, runningGramosEstimados: null });
+  });
+
+  it('la tarjeta de valor los suma aparte: $10 + $3 = $13 estimados, y siguen contando como sin pesar', async () => {
+    const { servicio } = fake({ compras: conCompra() });
+    await servicio.closeMonth(ORG, cierre([{ materialId: 'm1', inUse: 1, running: 1 }]), AL_CIERRE);
+
+    const r = await servicio.summary(ORG, '2026-08');
+    expect(r.valor).toMatchObject({ sellados: 0, abiertosPesados: 0, abiertosEstimados: 13, total: 13, rollosSinPesar: 2 });
+  });
+
+  it('con uno pesado en la casilla estima SOLO el otro', async () => {
+    const { servicio, conteos } = fake({ compras: conCompra() });
+    await servicio.closeMonth(
+      ORG,
+      cierre([{ materialId: 'm1', inUse: 2, inUsePeso: { pesoBalanza: 700, carreteTipoId: 't1' } }]),
+      AL_CIERRE,
+    );
+    expect(conteoDe(conteos, 'm1')).toMatchObject({ inUseGramos: 500, inUseGramosEstimados: 500 });
+    // 500 g pesados ($10) + 500 g estimados ($10).
+    const r = await servicio.summary(ORG, '2026-08');
+    expect([r.valor.abiertosPesados, r.valor.abiertosEstimados, r.valor.total]).toEqual([10, 10, 20]);
+  });
+
+  it('usa la fracción de Configuración: 40 % y 10 % dan 400 g y 100 g', async () => {
+    const { servicio, conteos } = fake({
+      compras: conCompra(),
+      ajustes: { id: 's', filamentoEstimadoEnUso: 0.4, filamentoEstimadoPorAcabarse: 0.1 },
+    });
+    await servicio.closeMonth(ORG, cierre([{ materialId: 'm1', inUse: 1, running: 1 }]), AL_CIERRE);
+    expect(conteoDe(conteos, 'm1')).toMatchObject({ inUseGramosEstimados: 400, runningGramosEstimados: 100 });
+  });
+
+  it('mover el % DESPUÉS de cerrar no cambia el mes; re-cerrarlo sí lo recalcula con el de hoy', async () => {
+    const { servicio, conteos, ajustes } = fake({ compras: conCompra() });
+    await servicio.closeMonth(ORG, cierre([{ materialId: 'm1', inUse: 1 }]), AL_CIERRE);
+
+    ajustes.fila = { id: 's', filamentoEstimadoEnUso: 0.3, filamentoEstimadoPorAcabarse: 0.15 };
+    expect((await servicio.summary(ORG, '2026-08')).valor.abiertosEstimados).toBe(10); // sigue en 500 g
+    expect(conteoDe(conteos, 'm1')).toMatchObject({ inUseGramosEstimados: 500 });
+
+    // Reabrir y volver a cerrar es la forma de aplicarle el % nuevo (lo que hará el dueño con noviembre).
+    await servicio.reopenMonth(ORG, { month: '2026-08' }, AL_CIERRE);
+    await servicio.closeMonth(ORG, cierre([{ materialId: 'm1', inUse: 1 }]), AL_CIERRE);
+    expect(conteoDe(conteos, 'm1')).toMatchObject({ inUseGramosEstimados: 300 });
+  });
+
+  it('el aviso de reabrir y el inventario de la ganancia ven el MISMO valor que la tarjeta', async () => {
+    const { servicio, prisma } = fake({ compras: conCompra() });
+    await servicio.closeMonth(ORG, cierre([{ materialId: 'm1', inUse: 1, running: 1 }]), AL_CIERRE);
+
+    // El inventario del último cierre (ConsumoService) también incluye los $13.
+    const meses = await new ConsumoService(prisma as never).mesesDeInventario(ORG, { ahora: AL_CIERRE });
+    const agosto = meses.find((m) => m.mes === '2026-08')!;
+    expect(agosto.abiertos.reduce((s, x) => s + x.valor, 0)).toBe(13);
+    expect(agosto.abiertos.filter((x) => x.estimado).map((x) => x.clave)).toEqual(['m1:inUse', 'm1:running']);
+
+    const reabierto = await servicio.reopenMonth(ORG, { month: '2026-08' }, AL_CIERRE);
+    expect(reabierto.avisoDeImpacto.valorDelMes).toBe(13);
+  });
+
+  it('una ficha sin precio no estima valor (y su casilla queda «sin valor» para el consumo)', async () => {
+    const { servicio, prisma } = fake(); // sin compras
+    await servicio.closeMonth(ORG, cierre([{ materialId: 'm1', inUse: 1 }]), AL_CIERRE);
+    const r = await servicio.summary(ORG, '2026-08');
+    expect([r.valor.abiertosEstimados, r.valor.sinPrecio]).toEqual([0, 1]);
+    const meses = await new ConsumoService(prisma as never).mesesDeInventario(ORG, { ahora: AL_CIERRE });
+    expect(meses.find((m) => m.mes === '2026-08')!.abiertos.find((x) => x.clave === 'm1:inUse')).toEqual({
+      clave: 'm1:inUse',
+      valor: 0,
+      presente: true,
+      pesado: false,
+    });
   });
 });

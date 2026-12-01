@@ -60,6 +60,8 @@ interface ConteoDeMes {
   running: number;
   inUseGramos: number | null;
   runningGramos: number | null;
+  inUseGramosEstimados?: number | null;
+  runningGramosEstimados?: number | null;
 }
 
 /**
@@ -303,8 +305,13 @@ export class ConsumoService {
     const abiertos: RolloDelMes[] = [];
     for (const c of filas) {
       const casillas = [
-        { clave: `${c.materialId}:inUse`, rollos: c.inUse, gramos: c.inUseGramos },
-        { clave: `${c.materialId}:running`, rollos: c.running, gramos: c.runningGramos },
+        { clave: `${c.materialId}:inUse`, rollos: c.inUse, gramos: c.inUseGramos, estimados: c.inUseGramosEstimados ?? null },
+        {
+          clave: `${c.materialId}:running`,
+          rollos: c.running,
+          gramos: c.runningGramos,
+          estimados: c.runningGramosEstimados ?? null,
+        },
       ];
       for (const x of casillas) {
         // ⚠️ SON TRES ESTADOS Y LOS TRES SE EMITEN, cada uno con su `presente`.
@@ -321,19 +328,41 @@ export class ConsumoService {
           abiertos.push({ clave: x.clave, valor: 0, presente: false, pesado: false });
           continue;
         }
-        // Hay rollo y nadie lo pesó: vale 0, pero está PRESENTE, y por eso su valor
-        // perdido puede generar crédito cuando se lo pese.
+        // Fase 2: los gramos ESTIMADOS congelados de los rollos sin peso de la casilla.
+        // Suman al valor también en una casilla con un rollo pesado y otro no.
+        const estimados = x.estimados !== null && x.estimados > 0 ? x.estimados : 0;
+        // Hay rollo y nadie lo pesó. Sin estimado (cierre viejo) vale 0, pero está
+        // PRESENTE, y por eso su valor perdido puede generar crédito cuando se lo valúe.
         if (x.gramos === null || x.gramos === undefined) {
-          abiertos.push({ clave: x.clave, valor: 0, presente: true, pesado: false });
+          const v = valorDelInventario([ficha(c, { abiertosSinPesar: x.rollos, gramosEstimados: estimados })]);
+          abiertos.push({
+            clave: x.clave,
+            valor: v.total,
+            presente: true,
+            pesado: false,
+            // Estimada solo si el estimado se pudo valuar (con precio y rollo > 0 g): si
+            // no, es «sin valor» y el consumo la lee como un cierre viejo. La clave va
+            // solo cuando es verdadera: un cierre viejo emite exactamente lo de antes.
+            ...(v.abiertosEstimados > 0 ? { estimado: true } : {}),
+          });
           continue;
         }
         // Los gramos ya son el neto congelado: el «carrete» que se descuenta es 0.
-        const v = valorDelInventario([ficha(c, { pesados: [{ pesoEnBalanza: x.gramos, pesoDelCarrete: 0 }] })]);
+        const v = valorDelInventario([
+          ficha(c, {
+            abiertosSinPesar: x.rollos - 1,
+            gramosEstimados: estimados,
+            pesados: [{ pesoEnBalanza: x.gramos, pesoDelCarrete: 0 }],
+          }),
+        ]);
+        const pesadoUtil = valorDelInventario([ficha(c, { pesados: [{ pesoEnBalanza: x.gramos, pesoDelCarrete: 0 }] })]);
+        const pesado = pesadoUtil.rollosSinPesar === 0 && pesadoUtil.sinPrecio === 0;
         abiertos.push({
           clave: x.clave,
           valor: v.total,
           presente: true,
-          pesado: v.rollosSinPesar === 0 && v.sinPrecio === 0,
+          pesado,
+          ...(!pesado && v.abiertosEstimados > 0 ? { estimado: true } : {}),
         });
       }
     }

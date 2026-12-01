@@ -4260,3 +4260,37 @@ por una») vive en el panel; acá queda lo que la alimenta:
   agosto, una ficha comprada en octubre salía como «sin uso» y un clic la descontinuaba.
   Para el test, la base falsa `unir-fichas.fake.ts` ahora acepta `orderBy` objeto en
   `findFirst` (Prisma acepta las dos formas; `findMany` ya lo hacía).
+
+## Conteo rápido de filamento — fase 2: rollos abiertos ESTIMADOS (2026-12-01, shared 0.110.0, migración `20261201100000_rollos_estimados`, aditiva)
+
+Plan: `docs/superpowers/plans/2026-12-01-conteo-rapido-fase-2.md`. Un rollo abierto que nadie
+pesó **deja de valer $0** (decisión del dueño, 2026-11-30). ⚠️ **Revierte la regla «nunca se
+estima» SOLO para los abiertos sin pesar**; una ficha sin precio sigue sin precio.
+
+- **`Settings.filamentoEstimadoEnUso` (0.5) y `filamentoEstimadoPorAcabarse` (0.15)**, fracción
+  del rollo, editables (Zod: 0 a 1 — un «50» tipeado como porcentaje es 400).
+- **Se CONGELA al cerrar**: `StockCount.inUseGramosEstimados` / `runningGramosEstimados` =
+  `gramosEstimadosDeCasilla(rollos, pesado, fracción, rollGrams)` (shared): los rollos SIN peso
+  de la casilla (con uno pesado, los demás) × fracción × rollGrams, redondeado al gramo. `null`
+  = nada que estimar o cierre viejo (vale 0, como antes). Mover el % no toca un mes cerrado;
+  **re-cerrar un mes reabierto lo recalcula con el % de hoy** (así se aplica a noviembre).
+- **Las TRES valuaciones lo leen** (si una no, la tarjeta y la ganancia se contradicen):
+  `summary().valor` (`abiertosEstimados` aparte), `impactoDeReabrir` y
+  `ConsumoService.valuarConteo`. `rollosSinPesar` sigue contando los no pesados (ahora
+  «estimados, no pesados»).
+- ⚠️ **El ajuste por medición: el crédito del consumo es CON SIGNO** y cada casilla tiene una
+  BASE (vacía · sin valor · estimada · pesada). **Si la base cambia entre dos cierres**, la
+  diferencia va al ajuste (corrección de medición), no al consumo; si es la misma, es consumo.
+  El crédito se arrastra y se libera después, así que el acumulado sigue cerrando contra el
+  estante honesto. Desde «sin valor» da la regla de siempre (nace en `v`): las dos reglas eran
+  una sola y se unificaron (mutación: sacar la guarda `baseAntes !== 'vacia'` tumba 21).
+  `valuarConteo` emite `estimado: true` **solo cuando lo es**: un cierre viejo emite
+  exactamente lo de antes (test «historial viejo calcula lo mismo»).
+- ⚠️ **Re-cerrar noviembre sube la TARJETA de valor pero NO la ganancia acumulada ese mes**:
+  octubre (cierre viejo en $0) ya había contado esos rollos como consumidos, así que el valor
+  estimado entra como ajuste (+) y el consumo de noviembre no cambia. La ganancia lo va
+  reconociendo a medida que esos rollos se gastan (el crédito se libera). Es lo correcto: lo
+  otro sería un consumo negativo en noviembre o un sobreconteo de octubre para siempre.
+- Tres fakes de specs hubo que completarlos con `settings.findUnique` (el cierre lo lee
+  dentro de la transacción): `cierre-con-peso`, `filament.service`, `multi-tenant.audit`.
+  Un mock que no modela lo que la consulta pide rompe en cuanto la consulta crece.

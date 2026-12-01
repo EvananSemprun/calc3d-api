@@ -33,6 +33,7 @@ function makePrisma(overrides: Record<string, unknown> = {}) {
       upsert: jest.fn().mockResolvedValue({ id: 'sc1' }),
     },
     // Por defecto el mes está CERRADO: es el caso en que el resumen da números.
+    settings: { findUnique: jest.fn(async () => null) },
     stockMonth: {
       findMany: jest.fn().mockResolvedValue([]),
       findUnique: jest.fn().mockResolvedValue(CERRADO as typeof CERRADO | null),
@@ -1392,8 +1393,10 @@ describe('Valor del inventario', () => {
     expect(r.valor).toEqual({
       sellados: 20,
       abiertosPesados: 0,
+      abiertosEstimados: 0,
       total: 20,
-      // Los 2 en uso + los 4 por acabarse: sin balanza no hay dato, valen 0.
+      // Los 2 en uso + los 4 por acabarse sin balanza: son filas de un cierre VIEJO (sin
+      // gramos estimados), así que valen 0 como antes de la fase 2.
       rollosSinPesar: 6,
       sinPrecio: 0,
     });

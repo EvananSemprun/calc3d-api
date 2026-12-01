@@ -485,6 +485,8 @@ describe('Aislamiento multi-tenant — tipos de carrete del cierre', () => {
   const montar = () => {
     const prisma: any = {
       stockMonth: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn() },
+      // Fase 2: el cierre lee la fracción del rollo estimado (sin fila = 50 % y 15 %).
+      settings: { findUnique: jest.fn().mockResolvedValue(null) },
       material: { findMany: jest.fn(({ where }: any) => [{ id: where.organizationId === OTHER ? 'mB' : 'mA', name: 'x' }]) },
       tipoDeCarrete: {
         findMany: jest.fn(({ where }: any) =>
