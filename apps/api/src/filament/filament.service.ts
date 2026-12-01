@@ -3,6 +3,8 @@ import {
   businessDateKey,
   canCloseMonth,
   FRACCION_ESTIMADA_EN_USO,
+  MESES_DEL_PRONOSTICO,
+  pronosticoPorColor,
   FRACCION_ESTIMADA_POR_ACABARSE,
   gramosEstimadosDeCasilla,
   fichasSinUso,
@@ -726,6 +728,11 @@ export class FilamentService {
       Object.fromEntries(actual.map((c) => [c.materialId, c])),
       rollosPorFicha(comprasDelPromedio),
     );
+    // Cuánto se gasta de cada color (fase 3). Solo con el mes CERRADO: abierto, la
+    // lista ya viene vacía y no hay «lo que queda» que medir.
+    const pronosticos = cerrado
+      ? await this.pronosticoDeReposicion(organizationId, month, materiales, comprasDelPromedio)
+      : new Map();
 
     // Cuánto vale lo que queda. `actual` ya viene vacío si el mes está
     // abierto, así que un mes sin cerrar da 0 sin ningún caso aparte.
@@ -795,7 +802,7 @@ export class FilamentService {
       running,
       consumption: monthConsumption(previoTotal, cerrado ? totalRolls : null, comprados),
       purchased: comprados,
-      restock: reposicion.groups,
+      restock: reposicion.groups.map((g) => ({ ...g, pronostico: pronosticos.get(g.key) ?? null })),
       pendingBrandCheck: actual.filter((c) => c.needsBrandCheck).length,
       countedColors: reposicion.countedColors,
       totalColors: reposicion.totalColors,
@@ -804,6 +811,56 @@ export class FilamentService {
       complete: cerrado,
       sinUso,
     };
+  }
+
+  /**
+   * REPOSICIÓN SEGÚN EL CONSUMO (fase 3, 2026-12-01): el pronóstico por color de
+   * `pronosticoPorColor` (shared), con los cierres hasta `month`.
+   *
+   * - Se piden los últimos cierres CERRADOS hasta el mes (uno más que los consumos que
+   *   entran en el promedio: cada consumo necesita el cierre anterior).
+   * - Las compras son las MISMAS de `comprasHasta` (rollos por mes): el mismo camino que
+   *   «Compraste N rollos» de la lista, para que no cuenten distinto.
+   * - Las fracciones son las de HOY de Configuración: es un pronóstico, no plata, y solo
+   *   se usan en un cierre viejo sin estimado congelado.
+   */
+  private async pronosticoDeReposicion(
+    organizationId: string,
+    month: string,
+    materiales: { id: string; type: string | null; color: string | null; rollGrams: unknown }[],
+    compras: { materialId: string; quantity: number | null; date: Date }[],
+  ) {
+    const [meses, ajustes] = await Promise.all([
+      this.prisma.stockMonth.findMany({
+        where: { organizationId, closedAt: { not: null }, month: { lte: monthStart(month) } },
+        orderBy: { month: 'desc' },
+        take: MESES_DEL_PRONOSTICO + 1,
+      }),
+      this.prisma.settings.findUnique({ where: { organizationId } }),
+    ]);
+    const cierres = await Promise.all(
+      meses.map(async (m) => {
+        const mes = monthKey(m.month);
+        return { month: mes, counts: await this.countsOf(organizationId, mes) };
+      }),
+    );
+    const comprasPorMes: Record<string, Record<string, number>> = {};
+    for (const c of compras) {
+      if (!c.quantity || c.quantity <= 0) continue;
+      const mes = monthKey(c.date);
+      const delMes = (comprasPorMes[mes] ??= {});
+      delMes[c.materialId] = (delMes[c.materialId] ?? 0) + c.quantity;
+    }
+    return pronosticoPorColor(
+      materiales.map((m) => ({ id: m.id, type: m.type, color: m.color, rollGrams: Number(m.rollGrams) })),
+      cierres,
+      comprasPorMes,
+      {
+        enUso: ajustes?.filamentoEstimadoEnUso ?? FRACCION_ESTIMADA_EN_USO,
+        porAcabarse: ajustes?.filamentoEstimadoPorAcabarse ?? FRACCION_ESTIMADA_POR_ACABARSE,
+      },
+      month,
+    );
   }
 
   private monthRow(organizationId: string, month: string) {

@@ -1532,3 +1532,57 @@ describe('Conteo de stock — gramosPrevios: el peso congelado del mes pasado', 
     expect(filas.every((f) => f.gramosPrevios === null)).toBe(true);
   });
 });
+
+describe('Resumen — pronóstico de reposición (fase 3)', () => {
+  const AGO = new Date('2026-08-01T00:00:00Z');
+  const SEP = new Date('2026-09-01T00:00:00Z');
+
+  /** Agosto y septiembre cerrados; amarillo se agota y blanco queda por acabarse. */
+  function escenario(cierres: Date[]) {
+    const prisma = makePrisma();
+    prisma.stockMonth.findMany.mockResolvedValue(cierres.map((month) => ({ month, closedAt: CERRADO.closedAt })));
+    prisma.stockCount.findMany.mockImplementation(({ where }: { where: { month: Date } }) =>
+      Promise.resolve(
+        where.month.getUTCMonth() === 8
+          ? [{ materialId: 'm2', sealed: 0, inUse: 0, running: 1, needsBrandCheck: false }]
+          : [
+              { materialId: 'm1', sealed: 4, inUse: 0, running: 0, needsBrandCheck: false },
+              // cierre viejo: 2 en uso sin pesar ni estimado → la fracción de HOY
+              { materialId: 'm2', sealed: 0, inUse: 2, running: 0, needsBrandCheck: false },
+            ],
+      ),
+    );
+    prisma.expense.findMany.mockResolvedValue([
+      { materialId: 'm1', quantity: 2, amount: 40, date: new Date('2026-09-10T00:00:00Z') },
+    ]);
+    prisma.settings.findUnique.mockResolvedValue({
+      filamentoEstimadoEnUso: 0.4,
+      filamentoEstimadoPorAcabarse: 0.1,
+    } as never);
+    return prisma;
+  }
+
+  it('cada color de la lista trae cuánto se gasta, cuánto queda y para cuántos días', async () => {
+    const r = await service(escenario([SEP, AGO])).summary(ORG, '2026-09');
+    const porColor = Object.fromEntries(r.restock.map((g) => [g.key, g.pronostico]));
+    // Amarillo: 4 + 2 comprados − 0 = 6 por mes; no queda nada.
+    expect(porColor['pla|amarillo']).toEqual({ porMes: 6, meses: 1, quedan: 0, dias: 0 });
+    // Blanco: 2 × 0,4 − 1 × 0,1 = 0,7 por mes; quedan 0,1 → 4 días.
+    expect(porColor['pla|blanco']).toEqual({ porMes: 0.7, meses: 1, quedan: 0.1, dias: 4 });
+  });
+
+  it('pide los cierres CERRADOS hasta el mes, de esta organización', async () => {
+    const prisma = escenario([SEP, AGO]);
+    await service(prisma).summary(ORG, '2026-09');
+    expect(prisma.stockMonth.findMany.mock.calls[0][0]).toMatchObject({
+      where: { organizationId: ORG, closedAt: { not: null }, month: { lte: SEP } },
+    });
+  });
+
+  it('sin el mes anterior cerrado no hay pronóstico', async () => {
+    const r = await service(escenario([SEP])).summary(ORG, '2026-09');
+    expect(r.restock.length).toBeGreaterThan(0);
+    expect(r.restock.every((g) => g.pronostico == null)).toBe(true);
+  });
+});
+

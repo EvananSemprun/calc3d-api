@@ -239,13 +239,16 @@ export function baseFalsa(inicial: Partial<Estado>): BaseFalsa {
     escrituras.push(`${t}.${op}`);
     if (falla === `${t}.${op}`) throw new Error(`Falla inyectada en ${t}.${op}`);
   };
-  const tablas = (leer: () => Estado) =>
-    Object.fromEntries(
+  const tablas = (leer: () => Estado) => ({
+    ...Object.fromEntries(
       (['material', 'component', 'expense', 'purchaseInvoice', 'purchaseInvoiceLine', 'stockCount', 'storeProduct', 'stockMonth'] as const).map((t) => [
         t,
         delegado(leer, t, alEscribir, () => aflojadas),
       ]),
-    );
+    ),
+    // Sin ajustes guardados: el cierre y el pronóstico usan las fracciones por defecto.
+    settings: { findUnique: async () => null },
+  });
   const prisma: Record<string, unknown> = {
     ...tablas(() => estado),
     $transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
