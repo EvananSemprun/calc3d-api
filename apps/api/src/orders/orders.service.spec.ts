@@ -557,3 +557,69 @@ describe('OrdersService — líneas de producto', () => {
     });
   });
 });
+
+describe('OrdersService — cuándo quedó listo y cuándo se entregó (2026-11-30)', () => {
+  let prisma: ReturnType<typeof makePrisma>;
+  let service: OrdersService;
+  const ANTES = new Date('2026-11-20T10:00:00Z');
+
+  beforeEach(() => {
+    prisma = makePrisma();
+    service = new OrdersService(prisma as any, ratesMock as any, recostMock as any);
+    prisma.order.update.mockResolvedValue({ id: 'o1' });
+    prisma.order.create.mockResolvedValue({ id: 'o1' });
+  });
+  const actual = (extra: Record<string, unknown>) =>
+    prisma.order.findFirst.mockResolvedValue({ id: 'o1', organizationId: ORG, lines: [], readyAt: null, deliveredAt: null, ...extra });
+  const datosDelUpdate = () => prisma.order.update.mock.calls[0][0].data;
+
+  it('crear un encargo en DELIVERED fija readyAt y deliveredAt', async () => {
+    prisma.order.findFirst.mockResolvedValue(null);
+    await service.create(ORG, { clientId: 'c1', status: 'DELIVERED', lines: [] } as any);
+    const data = prisma.order.create.mock.calls[0][0].data;
+    expect(data.readyAt).toBeInstanceOf(Date);
+    expect(data.deliveredAt).toBeInstanceOf(Date);
+  });
+
+  it('crear un encargo cotizado no fija fechas', async () => {
+    prisma.order.findFirst.mockResolvedValue(null);
+    await service.create(ORG, { clientId: 'c1', status: 'QUOTED', lines: [] } as any);
+    const data = prisma.order.create.mock.calls[0][0].data;
+    expect(data.readyAt).toBeNull();
+    expect(data.deliveredAt).toBeNull();
+  });
+
+  it('actualizar a READY fija readyAt', async () => {
+    actual({ status: 'IN_PRODUCTION' });
+    await service.update(ORG, 'o1', { status: 'READY' } as any);
+    expect(datosDelUpdate().readyAt).toBeInstanceOf(Date);
+    expect(datosDelUpdate().deliveredAt).toBeNull();
+  });
+
+  it('actualizar sin status no toca las fechas', async () => {
+    actual({ status: 'DELIVERED', readyAt: ANTES, deliveredAt: ANTES });
+    await service.update(ORG, 'o1', { notes: 'x' } as any);
+    expect(datosDelUpdate()).not.toHaveProperty('readyAt');
+    expect(datosDelUpdate()).not.toHaveProperty('deliveredAt');
+  });
+
+  it('actualizar al mismo estado no mueve la fecha', async () => {
+    actual({ status: 'DELIVERED', readyAt: ANTES, deliveredAt: ANTES });
+    await service.update(ORG, 'o1', { status: 'DELIVERED' } as any);
+    expect(datosDelUpdate()).not.toHaveProperty('deliveredAt');
+  });
+
+  it('volver de DELIVERED a IN_PRODUCTION borra las dos', async () => {
+    actual({ status: 'DELIVERED', readyAt: ANTES, deliveredAt: ANTES });
+    await service.update(ORG, 'o1', { status: 'IN_PRODUCTION' } as any);
+    expect(datosDelUpdate().readyAt).toBeNull();
+    expect(datosDelUpdate().deliveredAt).toBeNull();
+  });
+
+  it('pasar a DELIVERED conserva el readyAt que ya tenía', async () => {
+    actual({ status: 'READY', readyAt: ANTES });
+    await service.update(ORG, 'o1', { status: 'DELIVERED' } as any);
+    expect(datosDelUpdate().readyAt).toEqual(ANTES);
+    expect(datosDelUpdate().deliveredAt).toBeInstanceOf(Date);
+  });
+});

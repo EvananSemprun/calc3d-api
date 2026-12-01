@@ -621,6 +621,11 @@ model Order {
   // (tasa de hoy para `currencyLabel`); al emitir la nota de entrega se re-congela
   // `exchangeRates` a la tasa del momento y se marca `settledAt` (Bs finales).
   settledAt     DateTime?
+  // Cuándo quedó LISTO y cuándo se ENTREGÓ (2026-11-30). Los fija el servicio al
+  // cambiar de estado (`fechasDelEncargo` en shared); null = nunca llegó a ese
+  // estado o es anterior a esto (sin backfill). Base del futuro «consumo esperado».
+  readyAt       DateTime?
+  deliveredAt   DateTime?
 
   // Atribución de publicidad (Fase 1). null = "Sin atribuir".
   originChannel AttributionChannel?

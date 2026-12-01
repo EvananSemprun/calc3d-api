@@ -21,6 +21,7 @@ import {
   ConfirmoConciliacionQuerySchema,
   PaymentCreateSchema,
   RangoQuerySchema,
+  fechasDelEncargo,
   orderBalance,
   orderPaid,
   orderTotal,
@@ -120,6 +121,8 @@ export class OrdersService {
         code,
         deliveryDate: dto.deliveryDate ? new Date(dto.deliveryDate) : null,
         status: dto.status,
+        // Un encargo puede NACER listo o entregado (se carga después de hecho).
+        ...fechasDelEncargo(dto.status ?? 'QUOTED', { readyAt: null, deliveredAt: null }, new Date()),
         notes: dto.notes ?? null,
         lines: (await this.prepararLineas(organizationId, dto.lines ?? [], [])) as unknown as Prisma.InputJsonValue,
         currencyLabel: dto.currencyLabel ?? null,
@@ -147,6 +150,11 @@ export class OrdersService {
           deliveryDate: dto.deliveryDate ? new Date(dto.deliveryDate) : null,
         }),
         ...(dto.status && { status: dto.status }),
+        // Las fechas solo se recalculan si el estado CAMBIA: re-guardar el mismo estado
+        // no puede mover el día en que se entregó.
+        ...(dto.status &&
+          dto.status !== actual.status &&
+          fechasDelEncargo(dto.status, { readyAt: actual.readyAt, deliveredAt: actual.deliveredAt }, new Date())),
         ...(dto.notes !== undefined && { notes: dto.notes ?? null }),
         ...(dto.originChannel !== undefined && { originChannel: dto.originChannel ?? null }),
         ...(dto.campaignId !== undefined && { campaignId: dto.campaignId ?? null }),

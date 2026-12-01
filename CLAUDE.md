@@ -4227,3 +4227,31 @@ Además: restaurar una mutación con copia `cp`, **nunca** `git checkout --` (bo
 - `filamentoEnEstante` viaja en el contrato de `/expenses/resultado`; la tabla de Análisis ya lo usa, pero el Dashboard no lo dibuja.
 - Los **2 errores de eslint preexistentes** en `materials.service.ts` (`ConflictException` sin usar) siguen ahí: son el rastro de una incoherencia 400-vs-409 que **decide el dueño**; borrar el import borra el rastro.
 - **Corregir una compra vieja mueve el promedio ponderado y con él la ganancia de meses cerrados.** Es coherente con la regla del repo (el dinero se deriva), pero **no avisa**. Decisión del dueño si quiere aviso.
+
+## Conteo rápido de filamento — fase 1 (2026-11-30, shared 0.109.0, migración `20261130100000_fechas_del_encargo`, aditiva)
+
+Spec: `docs/superpowers/specs/2026-11-30-conteo-rapido-filamento-design.md`; plan:
+`docs/superpowers/plans/2026-11-30-conteo-rapido-fase-1.md`. La pantalla (modo «Contar una
+por una») vive en el panel; acá queda lo que la alimenta:
+
+- **`GET /filament/summary` trae `sinUso`**: fichas que conviene descontinuar al cerrar
+  (`fichasSinUso` de shared). Criterio: `entraEnReposicion` (no `status === 'ACTIVE'`: el
+  guardián `estado-de-ficha.inventario.spec.ts` prohíbe comparar a mano), **0 rollos** en el
+  mes cerrado y **ninguna compra** desde el día 1 de hace dos meses (inclusivo; cerrando
+  noviembre: desde el 1/9). Una ficha creada dentro de esa ventana no se sugiere. Vacío con
+  el mes abierto. ⚠️ `FilamentSummary` NO vive en shared: está en `filament.service.ts` y
+  copiado en `features/filament/api.ts` del panel — un campo nuevo va en los dos.
+- **`GET /filament/stock` trae `gramosPrevios`** por fila (los gramos CONGELADOS del cierre
+  anterior, por casilla). Es REFERENCIA para el modo rápido: «Igual que el mes pasado» copia
+  cantidades, nunca el peso (un peso de hace un mes valoraría como medido un rollo gastado).
+- **`conteoDeStockPendiente` avisa el ÚLTIMO día del mes** (`alCierre: true`), con la misma
+  regla que `canCloseMonth` (`monthCloseDay`): el aviso no puede llegar un día en que el
+  botón de cerrar esté deshabilitado. Con el mes anterior también sin cerrar, `meses` cuenta
+  los dos. El test viejo «el 31/10 no avisa» se reescribió a propósito.
+- **`Order.readyAt` / `Order.deliveredAt`**: los fija `fechasDelEncargo` (shared) en
+  `create` y, en `update`, **solo si el estado CAMBIA** (re-guardar no mueve la fecha).
+  Volver atrás las borra; ⚠️ **CANCELLED conserva `readyAt`** (si se produjo, el filamento
+  se gastó). Sin backfill y sin pantalla todavía: son la base del «consumo esperado según
+  los encargos», pospuesto hasta tener 2-3 meses de datos.
+- Mutaciones medidas: borde de la ventana `>=`→`>` (2 rojos), sin la rama del último día
+  (4), sin la guarda «el estado cambió» (1).
