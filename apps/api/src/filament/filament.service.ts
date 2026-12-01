@@ -734,13 +734,27 @@ export class FilamentService {
     // Las fichas sin uso, solo con el mes CERRADO (`actual` viene vacío si no, y entonces
     // TODA ficha tendría 0 rollos). `createdAt` es un instante → `businessDateKey`;
     // `date` de la compra es una fecha de negocio → `toISOString`.
-    const idsSinUso = cerrado
+    //
+    // ⚠️ Solo en el ÚLTIMO mes cerrado y con TODAS las compras, también las posteriores
+    // (revisión final, 2026-12-01). El estado de la ficha es el de HOY: mirando agosto, una
+    // ficha que se compró en octubre salía como «sin uso» y un clic la sacaba de la
+    // reposición estando en uso.
+    const esElUltimoCerrado = cerrado && (await this.lastClosedMonth(organizationId)) === month;
+    const comprasDeSiempre = esElUltimoCerrado
+      ? await this.prisma.expense.findMany({
+          where: { organizationId, materialId: { not: null } },
+          select: { materialId: true, date: true },
+        })
+      : [];
+    const idsSinUso = esElUltimoCerrado
       ? new Set(
           fichasSinUso(
             month,
             materiales.map((m) => ({ id: m.id, status: m.status as MaterialStatus, creadaEl: businessDateKey(m.createdAt) })),
             Object.fromEntries(actual.map((c) => [c.materialId, stockTotal(c)])),
-            comprasDelPromedio.map((c) => ({ materialId: c.materialId, date: c.date.toISOString().slice(0, 10) })),
+            comprasDeSiempre.flatMap((c) =>
+              c.materialId ? [{ materialId: c.materialId, date: c.date.toISOString().slice(0, 10) }] : [],
+            ),
           ),
         )
       : new Set<string>();

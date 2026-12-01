@@ -136,11 +136,15 @@ function delegado(
       );
       return filas().find((f) => coincide(leer(), tabla, f, plano)) ?? null;
     },
-    findFirst: async ({ where, orderBy }: { where?: Donde; orderBy?: Record<string, 'asc' | 'desc'>[] } = {}) => {
+    findFirst: async ({
+      where,
+      orderBy,
+    }: { where?: Donde; orderBy?: Record<string, 'asc' | 'desc'> | Record<string, 'asc' | 'desc'>[] } = {}) => {
       const w = lecturaAflojada().has(tabla) && where ? Object.fromEntries(Object.entries(where).filter(([k]) => k !== 'organizationId')) : where;
+      // Prisma acepta el `orderBy` como objeto O como arreglo; `findMany` ya lo normalizaba.
       const hallados = ordenar(
         filas().filter((f) => coincide(leer(), tabla, f, w)),
-        orderBy ?? [],
+        orderBy === undefined ? [] : Array.isArray(orderBy) ? orderBy : [orderBy],
       );
       return hallados[0] ?? null;
     },

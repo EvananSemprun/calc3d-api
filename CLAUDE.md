@@ -4255,3 +4255,8 @@ por una») vive en el panel; acá queda lo que la alimenta:
   los encargos», pospuesto hasta tener 2-3 meses de datos.
 - Mutaciones medidas: borde de la ventana `>=`→`>` (2 rojos), sin la rama del último día
   (4), sin la guarda «el estado cambió» (1).
+- ⚠️ **Revisión final (2026-12-01): `sinUso` solo en el ÚLTIMO mes cerrado y contra TODAS
+  las compras** (también las posteriores al mes). El estado de la ficha es el de HOY: mirando
+  agosto, una ficha comprada en octubre salía como «sin uso» y un clic la descontinuaba.
+  Para el test, la base falsa `unir-fichas.fake.ts` ahora acepta `orderBy` objeto en
+  `findFirst` (Prisma acepta las dos formas; `findMany` ya lo hacía).

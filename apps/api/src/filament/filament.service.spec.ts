@@ -1441,8 +1441,13 @@ describe('Valor del inventario', () => {
 describe('Resumen del mes — fichas sin uso (conteo rápido, 2026-11-30)', () => {
   const NOV = new Date('2026-11-01T00:00:00Z');
   /** Noviembre cerrado: m1 con un rollo, m2 y m3 en 0. Compras según el caso. */
-  function noviembre(compras: { materialId: string; date: string }[], cerrado = true) {
+  function noviembre(
+    compras: { materialId: string; date: string }[],
+    cerrado = true,
+    ultimoCerrado: Date | null = NOV,
+  ) {
     const prisma = makePrisma();
+    prisma.stockMonth.findFirst.mockResolvedValue(cerrado && ultimoCerrado ? { month: ultimoCerrado } : null);
     prisma.stockMonth.findUnique.mockImplementation(async ({ where }: { where: { organizationId_month: { month: Date } } }) =>
       cerrado && where.organizationId_month.month.getTime() === NOV.getTime() ? CERRADO : null,
     );
@@ -1454,11 +1459,24 @@ describe('Resumen del mes — fichas sin uso (conteo rápido, 2026-11-30)', () =
           ]
         : [],
     );
-    prisma.expense.findMany.mockResolvedValue(
-      compras.map((c) => ({ materialId: c.materialId, quantity: 1, amount: '20', date: new Date(`${c.date}T00:00:00Z`) })),
+    // Respeta el tope `date.lt` de la consulta, como Postgres: sin eso, una compra POSTERIOR
+    // al mes se vería igual con o sin tope y el test no distinguiría nada.
+    const filas = compras.map((c) => ({ materialId: c.materialId, quantity: 1, amount: '20', date: new Date(`${c.date}T00:00:00Z`) }));
+    prisma.expense.findMany.mockImplementation(async (args?: { where?: { date?: { lt?: Date } } }) =>
+      filas.filter((x) => !args?.where?.date?.lt || x.date < args.where.date.lt),
     );
     return prisma;
   }
+
+  it('una compra POSTERIOR al mes la salva: la ficha se usa hoy (revisión final)', async () => {
+    const r = await service(noviembre([{ materialId: 'm2', date: '2026-12-05' }])).summary(ORG, '2026-11');
+    expect(r.sinUso).toEqual([]);
+  });
+
+  it('un mes cerrado que NO es el último no sugiere nada (revisión final)', async () => {
+    const r = await service(noviembre([], true, new Date('2026-12-01T00:00:00Z'))).summary(ORG, '2026-11');
+    expect(r.sinUso).toEqual([]);
+  });
 
   it('un mes cerrado trae sinUso con nombre, marca y color', async () => {
     const r = await service(noviembre([{ materialId: 'm2', date: '2026-08-15' }])).summary(ORG, '2026-11');
