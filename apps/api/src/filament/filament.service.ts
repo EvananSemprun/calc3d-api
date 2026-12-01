@@ -817,8 +817,9 @@ export class FilamentService {
    * REPOSICIÓN SEGÚN EL CONSUMO (fase 3, 2026-12-01): el pronóstico por color de
    * `pronosticoPorColor` (shared), con los cierres hasta `month`.
    *
-   * - Se piden los últimos cierres CERRADOS hasta el mes (uno más que los consumos que
-   *   entran en el promedio: cada consumo necesita el cierre anterior).
+   * - Se piden los últimos cierres CERRADOS hasta el mes (el doble más uno de los
+   *   consumos del promedio: cada consumo necesita el cierre anterior, y puede haber
+   *   meses sin cerrar en el medio).
    * - Las compras son las MISMAS de `comprasHasta` (rollos por mes): el mismo camino que
    *   «Compraste N rollos» de la lista, para que no cuenten distinto.
    * - Las fracciones son las de HOY de Configuración: es un pronóstico, no plata, y solo
@@ -834,7 +835,9 @@ export class FilamentService {
       this.prisma.stockMonth.findMany({
         where: { organizationId, closedAt: { not: null }, month: { lte: monthStart(month) } },
         orderBy: { month: 'desc' },
-        take: MESES_DEL_PRONOSTICO + 1,
+        // Hasta el doble más uno: con meses sin cerrar en el medio, los pares que hacen
+        // falta para juntar 3 consumos quedan más atrás (revisión final, 2026-12-01).
+        take: MESES_DEL_PRONOSTICO * 2 + 1,
       }),
       this.prisma.settings.findUnique({ where: { organizationId } }),
     ]);

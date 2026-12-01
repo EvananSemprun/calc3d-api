@@ -111,7 +111,10 @@ export function rollosEquivalentes(
  * - Un consumo solo existe si el mes Y el anterior están cerrados. Se toman los últimos
  *   `MESES_DEL_PRONOSTICO` hasta `mes` (nunca posteriores). Un consumo negativo (conteo
  *   raro) cuenta como 0: saltarlo inflaría el promedio.
- * - Sin ningún consumo, o con `mes` sin cerrar, el mapa viene vacío.
+ * - Cada color cuenta solo desde el primer mes en que APARECE (un conteo o una compra):
+ *   antes no existía, y promediarlo con esos ceros lo subestimaba. `meses` es por color.
+ * - Un color sin ningún consumo propio no tiene entrada; con `mes` sin cerrar, el mapa
+ *   viene vacío.
  */
 export function pronosticoPorColor(
   fichas: FichaParaPronostico[],
@@ -150,29 +153,57 @@ export function pronosticoPorColor(
     return m;
   };
 
+  // El primer mes en que cada color APARECE (un conteo o una compra). ⚠️ Antes de eso el
+  // color no existía: promediarlo con esos meses en 0 lo subestimaba (revisión final,
+  // 2026-12-01: 3 rollos gastados en su primer mes daban «~1 rollo/mes»).
+  const primerMes = new Map<string, string>();
+  const anotar = (k: string, m: string) => {
+    const previo = primerMes.get(k);
+    if (!previo || m < previo) primerMes.set(k, m);
+  };
+  for (const [m, cierre] of porMes) {
+    for (const c of cierre.counts) {
+      const f = fichaPorId.get(c.materialId);
+      if (f) anotar(restockKey(f), m);
+    }
+  }
+  for (const [m, delMes] of Object.entries(compras)) {
+    if (m > mes) continue;
+    for (const [id, rollos] of Object.entries(delMes ?? {})) {
+      const f = fichaPorId.get(id);
+      if (f && rollos) anotar(restockKey(f), m);
+    }
+  }
+
   // Los meses con par (el anterior también cerrado), del más nuevo al más viejo.
   const conPar = [...porMes.keys()]
     .filter((m) => porMes.has(previousMonth(m)))
     .sort()
-    .reverse()
-    .slice(0, MESES_DEL_PRONOSTICO);
+    .reverse();
   if (conPar.length === 0) return resultado;
 
   const consumos = conPar.map((m) => {
     const ahora = porColor(porMes.get(m) as CierreParaPronostico);
     const antes = porColor(porMes.get(previousMonth(m)) as CierreParaPronostico);
     const entraron = comprasPorColor(m);
-    return (k: string) =>
-      Math.max(0, (antes.get(k) ?? 0) + (entraron.get(k) ?? 0) - (ahora.get(k) ?? 0));
+    return {
+      mes: m,
+      de: (k: string) =>
+        Math.max(0, (antes.get(k) ?? 0) + (entraron.get(k) ?? 0) - (ahora.get(k) ?? 0)),
+    };
   });
   const quedanPorColor = porColor(actual);
 
   for (const k of claves) {
-    const promedio = consumos.reduce((s, c) => s + c(k), 0) / consumos.length;
+    const desde = primerMes.get(k);
+    if (!desde) continue;
+    const suyos = consumos.filter((c) => c.mes >= desde).slice(0, MESES_DEL_PRONOSTICO);
+    if (suyos.length === 0) continue;
+    const promedio = suyos.reduce((s, c) => s + c.de(k), 0) / suyos.length;
     const quedan = quedanPorColor.get(k) ?? 0;
     resultado.set(k, {
       porMes: redondear(promedio),
-      meses: consumos.length,
+      meses: suyos.length,
       quedan: redondear(quedan),
       dias: promedio > 0 ? Math.floor((quedan / promedio) * DIAS_DEL_MES) : null,
     });

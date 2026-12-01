@@ -199,6 +199,41 @@ describe('pronosticoPorColor', () => {
   });
 });
 
+describe('pronosticoPorColor — un color NUEVO', () => {
+  // Revisión final (2026-12-01): un color comprado por primera vez en noviembre se
+  // promediaba con septiembre y octubre en 0, cuando todavía no existía: 3 rollos gastados
+  // daban «~1 rollo/mes» y el pedido salía corto.
+  it('cuenta solo desde el primer mes en que aparece (conteo o compra)', () => {
+    const p = pronosticoPorColor(
+      [ficha(), ficha({ id: 'b', color: 'Blanco' })],
+      [
+        { month: '2026-09', counts: [casilla({ sealed: 4 })] },
+        { month: '2026-10', counts: [casilla({ sealed: 3 })] },
+        { month: '2026-11', counts: [casilla({ sealed: 2 })] },
+      ],
+      { '2026-11': { b: 3 } },
+      FR,
+      '2026-11',
+    );
+    expect(p.get('pla|blanco')).toEqual({ porMes: 3, meses: 1, quedan: 0, dias: 0 });
+    expect(p.get('pla|negro')).toMatchObject({ porMes: 1, meses: 2 });
+  });
+
+  it('un color que nunca aparece no tiene pronóstico', () => {
+    const p = pronosticoPorColor(
+      [ficha(), ficha({ id: 'b', color: 'Blanco' })],
+      [
+        { month: '2026-10', counts: [casilla({ sealed: 3 })] },
+        { month: '2026-11', counts: [casilla({ sealed: 2 })] },
+      ],
+      {},
+      FR,
+      '2026-11',
+    );
+    expect(p.has('pla|blanco')).toBe(false);
+  });
+});
+
 describe('rollosParaElPedido', () => {
   it('sin pronóstico, el rollo fijo de siempre', () => {
     expect(rollosParaElPedido(null)).toBe(ROLLOS_SUGERIDOS);

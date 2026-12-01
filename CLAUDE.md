@@ -4307,3 +4307,33 @@ estima» SOLO para los abiertos sin pesar**; una ficha sin precio sigue sin prec
     reabrir no lo dice; cambiar `rollGrams` mueve el valor de meses cerrados (ya pasaba con los
     pesados); `comprasHasta` de la tarjeta no filtra `isInvestment` y `ConsumoService` sí
     (previo a esta fase).
+
+## Conteo rápido de filamento — fase 3: reposición según el consumo (2026-12-01, shared 0.111.0, sin migración)
+
+Plan: `docs/superpowers/plans/2026-12-01-conteo-rapido-fase-3.md`. Cada color de «Hay que
+reponer» trae `pronostico` (`{porMes, meses, quedan, dias}`) y el pedido sugerido cubre un
+mes de consumo en vez del rollo fijo.
+
+- **El motor**: `calc/pronostico-de-reposicion.ts` (`rollosEquivalentes`,
+  `pronosticoPorColor`). Agrupa por `restockKey`, la MISMA clave de la lista. Rollos-
+  equivalentes: sellado 1, abierto pesado gramos/`rollGrams`, sin pesar sus gramos
+  estimados congelados o, en un cierre viejo sin estimado, la fracción de HOY (es
+  pronóstico, no plata). `rollGrams` 0 → la fracción, sin dividir por cero.
+- `consumo(N) = equiv(N−1) + rollos comprados en N − equiv(N)`, solo con N y N−1 CERRADOS;
+  negativo → 0 (no se salta: saltarlo inflaría el promedio). Últimos 3 consumos.
+- ⚠️ **Cada color cuenta solo desde el primer mes en que APARECE** (un conteo o una compra),
+  y `meses` es por color. Lo pidió la revisión final: un color nuevo se promediaba con meses
+  en que no existía (3 rollos gastados → «~1/mes» y el pedido salía corto).
+- **Pedido**: `rollosParaElPedido` (en `restock-order.ts`) = `max(1, ceil(porMes − quedan))`,
+  redondeando la diferencia a 2 decimales antes del techo (2,14 − 1,14 da 1,0000000000000002).
+  Sin pronóstico, `ROLLOS_SUGERIDOS`. `suggestRestockLines` ordena por `dias` (menos primero;
+  sin dato al final, orden estable).
+- **API**: `FilamentService.pronosticoDeReposicion` pide hasta `2×3+1` cierres CERRADOS hasta
+  el mes (puede haber meses sin cerrar en el medio), los conteos con `countsOf`, las compras
+  de `comprasHasta` (las mismas de «Compraste N») y las fracciones de `Settings`. Solo con el
+  mes cerrado. El campo es OPCIONAL: API antes que panel no rompe (y al revés tampoco).
+- ⚠️ La base falsa de `common/unir-fichas.fake.ts` ganó `settings` (también en la
+  transacción): `summary()` ahora lee los ajustes.
+- **Límites conocidos y aceptados**: subestima cuando un rollo sigue «en uso» sin pesarse
+  (aporta 0); el estimado congelado se divide por el `rollGrams` de HOY (si se corrige la
+  ficha después de cerrar, el pronóstico se mueve; raro, anotado en la revisión).
