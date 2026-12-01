@@ -1,6 +1,7 @@
 import type { MaterialStatus } from '../schemas/stock';
 import { entraEnReposicion } from './estado-de-ficha';
 import { restockKey, type RestockGroup } from './stock';
+import type { PronosticoDeColor } from './pronostico-de-reposicion';
 
 /**
  * ARMAR EL PEDIDO CON LO QUE FALTA — el eslabón que faltaba entre Stock del
@@ -67,7 +68,7 @@ export interface SuggestedPurchaseLine {
 }
 
 /**
- * Cuántos rollos propone por color.
+ * Cuántos rollos propone por color CUANDO NO HAY PRONÓSTICO (ver `rollosParaElPedido`).
  *
  * **Uno.** Es la unidad con la que se compra y con la que se cuenta el
  * estante, y el riesgo es asimétrico: subir la cantidad en el diálogo es un
@@ -78,6 +79,20 @@ export interface SuggestedPurchaseLine {
  * es peor que una que se queda corta a propósito.
  */
 export const ROLLOS_SUGERIDOS = 1;
+
+/**
+ * Cuántos rollos pedir de un color (fase 3, 2026-12-01): lo que falta para cubrir UN mes
+ * de consumo, redondeado hacia ARRIBA (el pronóstico subestima: un rollo «en uso» que no
+ * se pesó entre dos cierres aporta 0) y nunca menos de 1, porque el color ya está en la
+ * lista de lo que falta. Sin pronóstico, el `ROLLOS_SUGERIDOS` fijo de siempre.
+ */
+export function rollosParaElPedido(p: PronosticoDeColor | null | undefined): number {
+  if (!p) return ROLLOS_SUGERIDOS;
+  // Se redondea la diferencia antes del techo: 2,14 − 1,14 da 1,0000000000000002 en
+  // flotante, y eso no es «2 rollos».
+  const falta = Math.round((p.porMes - p.quedan) * 100) / 100;
+  return Math.max(1, Math.ceil(falta));
+}
 
 /** Un precio que se puede proponer: existe, es un número y es mayor que cero. */
 const precioProponible = (p: number | null): p is number =>
@@ -109,8 +124,14 @@ export function suggestRestockLines(
     else porColor.set(key, [f]);
   }
 
+  // Lo que se acaba antes, primero (fase 3). `sort` es estable: sin pronóstico, o con
+  // los mismos días, queda el orden de la lista (de más comprado a menos), y los
+  // colores sin dato van al final.
+  const diasDe = (g: RestockGroup) => g.pronostico?.dias ?? Number.POSITIVE_INFINITY;
+  const ordenados = [...groups].sort((a, b) => (diasDe(a) === diasDe(b) ? 0 : diasDe(a) - diasDe(b)));
+
   const lineas: SuggestedPurchaseLine[] = [];
-  for (const g of groups) {
+  for (const g of ordenados) {
     if (g.status !== 'OUT' && g.status !== 'LOW') continue;
     const candidatas = [...(porColor.get(g.key) ?? [])].sort(
       (a, b) =>
@@ -125,7 +146,7 @@ export function suggestRestockLines(
       materialId: elegida.materialId,
       label: g.label,
       status: g.status,
-      quantity: ROLLOS_SUGERIDOS,
+      quantity: rollosParaElPedido(g.pronostico),
       unitPrice: precioProponible(elegida.lastRollPrice) ? elegida.lastRollPrice : null,
     });
   }

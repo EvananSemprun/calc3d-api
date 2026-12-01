@@ -1,5 +1,6 @@
 import type { MaterialStatus, StockCountParts } from '../schemas/stock';
 import { entraEnReposicion } from './estado-de-ficha';
+import type { PronosticoDeColor } from './pronostico-de-reposicion';
 
 /**
  * CONTROL DE FILAMENTO — las cuentas de las hojas "Inventario" (compras) y
@@ -112,6 +113,12 @@ export interface RestockGroup {
   /** rollos comprados de ese color hasta el cierre del mes */
   purchased: number;
   brands: string[];
+  /**
+   * Cuánto se gasta de este color y para cuántos días alcanza (fase 3, 2026-12-01).
+   * Lo adjunta la API después de `restockByColor`; ausente o null = no hay dos
+   * cierres seguidos con que calcularlo.
+   */
+  pronostico?: PronosticoDeColor | null;
 }
 
 export interface RestockByColor {

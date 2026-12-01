@@ -217,9 +217,9 @@ describe('suggestRestockLines — el orden y la cantidad', () => {
    * la que se cuenta el estante, y el riesgo es asimétrico — subir una
    * cantidad en el diálogo es un click, comprar un rollo que no se quería es
    * plata quieta en una repisa. La propuesta se queda del lado corto a
-   * propósito.
+   * propósito. Desde la fase 3 (2026-12-01) esto vale SOLO sin pronóstico.
    */
-  it('propone un rollo por color, falte poco o falte todo', () => {
+  it('sin pronóstico propone un rollo por color, falte poco o falte todo', () => {
     const lineas = suggestRestockLines(
       [
         grupo({ key: 'pla|negro', total: 0 }),
@@ -257,5 +257,36 @@ describe('suggestRestockLines — «solo pedido especial»', () => {
     );
 
     expect(lineas.map((l) => [l.materialId, l.unitPrice])).toEqual([['viva', null]]);
+  });
+});
+
+describe('suggestRestockLines — con el pronóstico de consumo (fase 3)', () => {
+  const p = (porMes: number, quedan: number, dias: number | null) => ({ porMes, meses: 3, quedan, dias });
+
+  it('pide lo que falta para un mes de consumo, hacia arriba', () => {
+    const lineas = suggestRestockLines(
+      [grupo({ pronostico: p(3.2, 0.5, 4) })],
+      [ficha()],
+    );
+    expect(lineas[0].quantity).toBe(3);
+  });
+
+  it('ordena por días que alcanza, menos primero; sin dato al final y en su orden', () => {
+    const lineas = suggestRestockLines(
+      [
+        grupo({ key: 'pla|negro', purchased: 9, pronostico: p(2, 1, 15) }),
+        grupo({ key: 'pla|azul', label: 'PLA Azul', purchased: 8 }),
+        grupo({ key: 'pla|rojo', label: 'PLA Rojo', purchased: 7, pronostico: p(3, 0.2, 2) }),
+        grupo({ key: 'pla|verde', label: 'PLA Verde', purchased: 6, pronostico: p(0, 1, null) }),
+        grupo({ key: 'pla|gris', label: 'PLA Gris', purchased: 5 }),
+      ],
+      ['Negro', 'Azul', 'Rojo', 'Verde', 'Gris'].map((c) => ficha({ materialId: c.toLowerCase(), color: c })),
+    );
+    expect(lineas.map((l) => l.materialId)).toEqual(['rojo', 'negro', 'azul', 'verde', 'gris']);
+  });
+
+  it('el pronóstico en null es como no tenerlo', () => {
+    const lineas = suggestRestockLines([grupo({ pronostico: null })], [ficha()]);
+    expect(lineas[0].quantity).toBe(ROLLOS_SUGERIDOS);
   });
 });

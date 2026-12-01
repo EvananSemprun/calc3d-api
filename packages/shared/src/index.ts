@@ -49,3 +49,4 @@ export * from './idioma';
 export { SHARED_VERSION } from './version';
 export * from './calc/fichas-sin-uso';
 export * from './calc/fechas-del-encargo';
+export * from './calc/pronostico-de-reposicion';
