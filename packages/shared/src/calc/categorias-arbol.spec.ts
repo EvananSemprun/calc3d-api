@@ -1,4 +1,4 @@
-import { arbolDeCategorias, descendientesDe, etiquetaDeHija, CategoriaPlana } from './categorias-arbol';
+import { arbolDeCategorias, categoriaConSusHijas, descendientesDe, etiquetaDeHija, CategoriaPlana } from './categorias-arbol';
 
 const cat = (id: string, name: string, position: number, parentId?: string | null): CategoriaPlana => ({
   id,
@@ -94,5 +94,32 @@ describe('etiquetaDeHija', () => {
     const l2 = [cat('j', 'J', 0), cat('a', 'AUTOS', 0, 'j'), cat('k', 'K', 1), cat('b', 'autos', 0, 'k')];
     const a2 = arbolDeCategorias(l2);
     expect(etiquetaDeHija(a2, l2[0], l2[1])).toBe('  AUTOS (J)');
+  });
+});
+
+/**
+ * Prender o apagar una categoría (2026-12-01) actúa sobre ella Y sus hijas: es la
+ * MISMA lista la que usa el servidor para escribir y el panel para avisar antes.
+ */
+describe('categoriaConSusHijas', () => {
+  const lista = [
+    cat('nav', 'Navidad', 0),
+    cat('arb', 'Árboles', 0, 'nav'),
+    cat('ado', 'Adornos', 1, 'nav'),
+    cat('zel', 'Zelda', 1),
+    cat('esc', 'Escudos', 0, 'zel'),
+  ];
+
+  it('una madre se lleva a sus hijas, y a nadie más', () => {
+    expect(categoriaConSusHijas(lista, 'nav').sort()).toEqual(['ado', 'arb', 'nav']);
+  });
+  it('una hija es solo ella', () => {
+    expect(categoriaConSusHijas(lista, 'arb')).toEqual(['arb']);
+  });
+  it('una sin hijas es solo ella', () => {
+    expect(categoriaConSusHijas([cat('sola', 'Sola', 0)], 'sola')).toEqual(['sola']);
+  });
+  it('un id que no está en la lista no devuelve nada', () => {
+    expect(categoriaConSusHijas(lista, 'otra')).toEqual([]);
   });
 });

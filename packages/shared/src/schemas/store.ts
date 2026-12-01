@@ -248,6 +248,19 @@ export type StoreCategoryDto = z.infer<typeof StoreCategorySchema>;
 export const StoreCategoryUpdateSchema = StoreCategorySchema.partial();
 export type StoreCategoryUpdateDto = z.infer<typeof StoreCategoryUpdateSchema>;
 
+/**
+ * Prender o apagar una categoría (2026-12-01, decisión del dueño): publica o despublica
+ * TODOS los productos de ella y de sus hijas (`categoriaConSusHijas`). No hay un
+ * interruptor guardado en la categoría: prender publica también los que estaban
+ * ocultos, y por eso el panel lo avisa antes.
+ */
+export const StoreCategoryVisibilitySchema = z.object({ visible: z.boolean() });
+export type StoreCategoryVisibilityDto = z.infer<typeof StoreCategoryVisibilitySchema>;
+/** Lo que devuelve: cuántos productos cambiaron de estado. */
+export interface StoreCategoryVisibilityResult {
+  cambiados: number;
+}
+
 // ----- Fotos -----
 
 /** Tipos aceptados. WebP entra porque pesa menos en una vitrina. */

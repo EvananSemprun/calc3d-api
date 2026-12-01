@@ -25,6 +25,8 @@ import {
   type StoreCollectionUpsertDto,
   type StoreCategoryUpdateDto,
   StoreCategoryUpdateSchema,
+  StoreCategoryVisibilitySchema,
+  type StoreCategoryVisibilityDto,
   type StoreImageConfirmDto,
   type StoreImageUploadUrlDto,
   type StoreProductCreateDto,
@@ -79,6 +81,16 @@ export class StoreController {
     @Body(new ZodValidationPipe(StoreCategoryUpdateSchema)) dto: StoreCategoryUpdateDto,
   ) {
     return this.service.updateCategory(user.organizationId, id, dto);
+  }
+
+  /** Publica o despublica todos los productos de la categoría y sus hijas. */
+  @Post('categories/:id/visibility')
+  setCategoryVisibility(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(StoreCategoryVisibilitySchema)) dto: StoreCategoryVisibilityDto,
+  ) {
+    return this.service.setCategoryVisibility(user.organizationId, id, dto.visible);
   }
 
   @Delete('categories/:id')

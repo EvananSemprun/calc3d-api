@@ -67,6 +67,17 @@ export function descendientesDe<T extends CategoriaPlana>(planas: T[], id: strin
 }
 
 /**
+ * Los ids sobre los que actúa «prender/apagar la categoría» (2026-12-01): ella y sus
+ * hijas. Lo usan el servidor (escribe) y el panel (avisa antes cuántos cambian): una
+ * sola definición, o el aviso diría un número y el servidor haría otro. Un id que no
+ * está en la lista no devuelve nada.
+ */
+export function categoriaConSusHijas<T extends CategoriaPlana>(planas: T[], id: string): string[] {
+  if (!planas.some((c) => c.id === id)) return [];
+  return [id, ...descendientesDe(planas, id).map((c) => c.id)];
+}
+
+/**
  * Texto de la opción de una hija en un selector de una sola columna: sangría con
  * espacios duros. Si OTRA hija de otra madre se llama igual, agrega la madre entre
  * paréntesis: al buscar solo se muestran las coincidencias y, sin la madre, «Autos» bajo

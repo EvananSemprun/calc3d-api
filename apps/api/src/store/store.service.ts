@@ -3,11 +3,13 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import {
   STORE_IMAGE_MAX_BYTES,
   calculateQuote,
+  categoriaConSusHijas,
   STORE_IMAGE_MAX_COUNT,
   STORE_IMAGE_MIME_TYPES,
   slugify,
   type StoreCategoryDto,
   type StoreCategoryUpdateDto,
+  type StoreCategoryVisibilityResult,
   type StoreImageConfirmDto,
   type StoreImageUploadUrlDto,
   type StoreProductCreateDto,
@@ -373,6 +375,44 @@ export class StoreService {
         // Solo si vino: un PATCH que no manda la madre no debe borrarla.
         ...(dto.parentId !== undefined && { parentId: dto.parentId }),
       },
+    });
+  }
+
+  /**
+   * PRENDER O APAGAR UNA CATEGORÍA (2026-12-01, decisión del dueño): publica o despublica
+   * TODOS los productos de ella y de sus hijas. No se guarda nada en la categoría, así
+   * que prender publica también los que estaban ocultos (el panel lo avisa antes).
+   *
+   * - Una sola transacción: una categoría no queda a medias si algo falla.
+   * - Prender fija `publishedAt` SOLO a los que nunca se publicaron, igual que
+   *   `primeraPublicacion`: la insignia «Nuevo» sale de esa fecha.
+   * - Apagar NO borra `publishedAt` (tampoco lo hace despublicar uno por uno).
+   * - Todo filtra por `organizationId`, también la lista de categorías: con el id de
+   *   otro negocio es 404 (`assertCategory`), y un producto ajeno nunca entra.
+   */
+  async setCategoryVisibility(
+    organizationId: string,
+    id: string,
+    visible: boolean,
+  ): Promise<StoreCategoryVisibilityResult> {
+    await this.assertCategory(organizationId, id);
+    const categorias = await this.prisma.storeCategory.findMany({
+      where: { organizationId },
+      select: { id: true, name: true, slug: true, position: true, parentId: true },
+    });
+    const enLaCategoria = { organizationId, categoryId: { in: categoriaConSusHijas(categorias, id) } };
+    return this.prisma.$transaction(async (tx) => {
+      if (visible) {
+        await tx.storeProduct.updateMany({
+          where: { ...enLaCategoria, visible: false, publishedAt: null },
+          data: { publishedAt: new Date() },
+        });
+      }
+      const { count } = await tx.storeProduct.updateMany({
+        where: { ...enLaCategoria, visible: !visible },
+        data: { visible },
+      });
+      return { cambiados: count };
     });
   }
 

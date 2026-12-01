@@ -1,4 +1,4 @@
-import { SlugSchema, StoreBannerCreateSchema, StoreProductCreateSchema, slugify } from './store';
+import { SlugSchema, StoreBannerCreateSchema, StoreCategoryVisibilitySchema, StoreProductCreateSchema, slugify } from './store';
 
 /**
  * El destino del banner es superficie de seguridad: un `javascript:` en el href
@@ -299,5 +299,22 @@ describe('StoreBannerCreateSchema — el fondo del hero', () => {
       linkType: 'NONE',
     });
     expect(r.success).toBe(false);
+  });
+});
+
+/** Prender o apagar una categoría (2026-12-01): el cuerpo es SOLO `visible`, obligatorio. */
+describe('StoreCategoryVisibilitySchema', () => {
+  it('acepta prender y apagar', () => {
+    expect(StoreCategoryVisibilitySchema.parse({ visible: true })).toEqual({ visible: true });
+    expect(StoreCategoryVisibilitySchema.parse({ visible: false })).toEqual({ visible: false });
+  });
+  it('sin `visible` no hay qué hacer: se rechaza', () => {
+    expect(StoreCategoryVisibilitySchema.safeParse({}).success).toBe(false);
+  });
+  it('un texto no es un booleano', () => {
+    expect(StoreCategoryVisibilitySchema.safeParse({ visible: 'true' }).success).toBe(false);
+  });
+  it('descarta lo que no es suyo (no se cuela un organizationId)', () => {
+    expect(StoreCategoryVisibilitySchema.parse({ visible: true, organizationId: 'otra' })).toEqual({ visible: true });
   });
 });

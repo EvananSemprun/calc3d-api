@@ -237,6 +237,23 @@ en el repo web: se sobrescribe al sincronizar.
   - **Tienda / catálogo público (Fase 6)** — DOS módulos, y la separación importa:
     - `store/` (**panel**, tras `JwtAuthGuard`): CRUD de `StoreProduct`, sus fotos,
       sus grupos de opciones y `StoreCategory`.
+    - **PRENDER O APAGAR UNA CATEGORÍA (2026-12-01, shared 0.112.0, sin migración)** —
+      `POST /store/categories/:id/visibility` `{ visible }` publica o despublica
+      **todos** los productos de ella **y de sus hijas** (`categoriaConSusHijas`, la
+      misma función que usa el panel para contar antes), en una transacción.
+      - ⚠️ **Decisión del dueño: NO hay un interruptor guardado en la categoría.**
+        Se le ofreció uno (prender devolvería cada producto a como estaba) y eligió
+        el masivo. Consecuencia que hay que saber: **prender publica también los que
+        estaban en borrador a propósito** (en producción, Navidad tenía 4 y Marvel 6),
+        y la app no recuerda cuáles eran. El panel lo dice en la confirmación.
+      - Prender fija `publishedAt` solo a los que **nunca** se publicaron (como
+        `primeraPublicacion`; de ahí sale «Nuevo»); apagar no la borra.
+      - 404 con una categoría de otra organización y el `updateMany` filtra por
+        `organizationId`. Regresión: `store/store-categoria-visibilidad.spec.ts` (10,
+        con su hermano alcanzable). Mutaciones: sin organización **1**, sin hijas
+        **2**, pisar `publishedAt` **1**, sin la guarda 404 **1**.
+      - Publicar UN producto desde la tarjeta no necesitó nada: el `PATCH` de
+        producto ya es parcial y el panel manda solo `{ visible }`.
     - `store-public/` (**sin sesión**, `/api/public/store/*`): la ÚNICA superficie
       abierta de la API. Solo lectura, rate limit por IP real (`ProxyThrottlerGuard`),
       `Cache-Control` para que el CDN absorba el tráfico, y **lista blanca de campos
