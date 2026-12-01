@@ -356,6 +356,31 @@ describe('MaterialsService.unir', () => {
     expect(septiembre).toMatchObject({ materialId: 'm2', sealed: 2, inUse: 1 });
   });
 
+  // Fase 2 (revisión final, 2026-12-01): los gramos ESTIMADOS también se suman. Sin eso, unir
+  // dos fichas con un rollo estimado cada una borraba el del origen y cambiaba el valor de un
+  // mes ya cerrado. (Los PESOS no se suman: una casilla admite pesar un solo rollo.)
+  it('donde las dos tenían conteo del mismo mes, también se suman los gramos estimados', async () => {
+    const b = escenario();
+    const agostoDe = (m: string) =>
+      b.estado().stockCount.find((c) => c.materialId === m && (c.month as Date).getTime() === D('2026-08-01').getTime())!;
+    Object.assign(agostoDe('m1'), { inUseGramosEstimados: 500, runningGramosEstimados: null });
+    Object.assign(agostoDe('m2'), { inUseGramosEstimados: 500, runningGramosEstimados: 150 });
+
+    await unir(b);
+
+    expect(agostoDe('m2')).toMatchObject({ inUseGramosEstimados: 1000, runningGramosEstimados: 150 });
+  });
+
+  it('sin estimado en ninguna de las dos, la suma queda en null (cierre viejo), no en 0', async () => {
+    const b = escenario();
+
+    await unir(b);
+
+    const agosto = b.estado().stockCount.find((c) => (c.month as Date).getTime() === D('2026-08-01').getTime())!;
+    expect(agosto.inUseGramosEstimados ?? null).toBeNull();
+    expect(agosto.runningGramosEstimados ?? null).toBeNull();
+  });
+
   it('el costeo de la tienda que usaba el origen pasa a llamarse como el destino, sin tocar su costo congelado', async () => {
     const b = escenario();
 

@@ -64,6 +64,13 @@ export interface RolloDelMes {
    * (sin pesar vale 0), y el cálculo es exactamente el de antes.
    */
   estimado?: boolean;
+  /**
+   * Gramos estimados POR ROLLO sin pesar (lo congelado ÷ rollos sin peso). Identifica la
+   * fracción con que se estimó: si cambia entre dos cierres (el dueño movió el % en
+   * Configuración), es otra medición y va al ajuste, no al consumo (revisión final,
+   * 2026-12-01: subir de 50 % a 60 % daba −$2 de consumo por rollo).
+   */
+  gramosPorRolloEstimado?: number;
 }
 
 /**
@@ -95,15 +102,16 @@ export interface ConsumoDelMes {
   consumo: number;
   ajuste: number;
   /**
-   * Rollos cuyo crédito pendiente NACIÓ este mes: estaban presentes y sin pesar,
-   * y este mes se pesaron. Su valor reaparece en el inventario y ya se había
-   * contado como consumo, así que el ajuste es POSITIVO por ellos.
+   * Rollos cuya corrección pendiente CRECIÓ (en tamaño) este mes: cambiaron de base
+   * (sin valor → estimado/pesado, estimado ↔ pesado, o estimado con otro %).
+   * ⚠️ Desde la fase 2 el crédito tiene SIGNO, así que estos rollos NO implican un
+   * ajuste positivo: un estimado que resultó alto al pesarlo da una corrección negativa.
    */
   rollosConCreditoNuevo: number;
   /**
-   * Rollos cuyo crédito pendiente BAJÓ este mes: se gastaron, se terminaron o
-   * quedaron sin pesar. Esa caída del inventario ya se había contado como
-   * consumo, así que el ajuste es NEGATIVO por ellos.
+   * Rollos cuya corrección pendiente se ACHICÓ este mes: se gastaron, se terminaron o
+   * quedaron sin valor. Tampoco dicen el signo: liberar una corrección negativa SUBE el
+   * consumo de este mes (es el gasto que el estimado alto había escondido).
    */
   rollosConCreditoLiberado: number;
 }
@@ -221,7 +229,11 @@ export function consumoPorMes(meses: MesDeInventario[]): ConsumoDelMes[] {
       if (base === 'vacia' || base === 'sinValor') {
         // (1) Vacía o sin valor: nada reservado (y un crédito pendiente se libera).
         credito = D(0);
-      } else if (baseAntes !== 'vacia' && baseAntes !== base) {
+      } else if (
+        baseAntes !== 'vacia' &&
+        (baseAntes !== base ||
+          (base === 'estimada' && antes?.gramosPorRolloEstimado !== r.gramosPorRolloEstimado))
+      ) {
         // (2) CAMBIO DE BASE (sin valor → estimada/pesada, estimada ↔ pesada): la
         // diferencia de valor es una corrección de MEDICIÓN, no consumo. Va al ajuste
         // y se arrastra con signo para que el acumulado siga cerrando contra el

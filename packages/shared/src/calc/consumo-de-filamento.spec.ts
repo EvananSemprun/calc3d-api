@@ -661,3 +661,45 @@ describe('consumoPorMes — fase 2: rollos estimados, con los consumos a mano', 
     }
   });
 });
+
+/**
+ * REVISIÓN FINAL (2026-12-01): cambiar el % en Configuración entre dos cierres. El rollo
+ * sigue «en uso» sin pesar, pero su estimado pasa de 500 g a 600 g por rollo: eso es otra
+ * MEDICIÓN, no consumo. Sin distinguirlo, subir el % a 60 daba −$2 de consumo por rollo
+ * (−$28 con los 14 de noviembre) y podía encender la alarma de conteo mal tipeado.
+ */
+describe('consumoPorMes — estimado con OTRA fracción es un cambio de base', () => {
+  const conFraccion = (clave: string, valor: number, gramosPorRollo: number): RolloDelMes => ({
+    ...estimado(clave, valor),
+    gramosPorRolloEstimado: gramosPorRollo,
+  });
+
+  it('subir el % (500 g → 600 g por rollo) va al ajuste, no a un consumo negativo', () => {
+    const r = consumoPorMes([
+      mes('2026-10', 40, 30, [sinPesar(A)]),
+      mes('2026-11', 0, 30, [conFraccion(A, 10, 500)]),
+      mes('2026-12', 0, 30, [conFraccion(A, 12, 600)]),
+      mes('2027-01', 0, 30, [vacia(A)]),
+    ]);
+    expect(r.map((x) => x.consumo)).toEqual([10, 0, 0, 0]);
+    expect(r.map((x) => x.ajuste)).toEqual([0, 10, 2, -12]);
+  });
+
+  it('bajar el % no fabrica consumo', () => {
+    const r = consumoPorMes([
+      mes('2026-11', 40, 30, [conFraccion(A, 10, 500)]),
+      mes('2026-12', 0, 30, [conFraccion(A, 8, 400)]),
+    ]);
+    expect(r[1].consumo).toBe(0);
+    expect(r[1].ajuste).toBe(-2);
+  });
+
+  it('con la MISMA fracción, un rollo menos en la casilla sigue siendo consumo', () => {
+    const r = consumoPorMes([
+      mes('2026-11', 40, 20, [conFraccion(A, 20, 500)]),
+      mes('2026-12', 0, 20, [conFraccion(A, 10, 500)]),
+    ]);
+    expect(r[1].consumo).toBe(10);
+    expect(r[1].ajuste).toBe(0);
+  });
+});

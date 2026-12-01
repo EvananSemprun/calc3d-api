@@ -343,7 +343,9 @@ export class ConsumoService {
             // Estimada solo si el estimado se pudo valuar (con precio y rollo > 0 g): si
             // no, es «sin valor» y el consumo la lee como un cierre viejo. La clave va
             // solo cuando es verdadera: un cierre viejo emite exactamente lo de antes.
-            ...(v.abiertosEstimados > 0 ? { estimado: true } : {}),
+            ...(v.abiertosEstimados > 0
+              ? { estimado: true, gramosPorRolloEstimado: Math.round(estimados / x.rollos) }
+              : {}),
           });
           continue;
         }
@@ -362,7 +364,9 @@ export class ConsumoService {
           valor: v.total,
           presente: true,
           pesado,
-          ...(!pesado && v.abiertosEstimados > 0 ? { estimado: true } : {}),
+          ...(!pesado && v.abiertosEstimados > 0
+            ? { estimado: true, gramosPorRolloEstimado: Math.round(estimados / Math.max(1, x.rollos - 1)) }
+            : {}),
         });
       }
     }

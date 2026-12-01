@@ -696,6 +696,9 @@ describe('El cierre estima y congela los rollos abiertos sin pesar', () => {
     const agosto = meses.find((m) => m.mes === '2026-08')!;
     expect(agosto.abiertos.reduce((s, x) => s + x.valor, 0)).toBe(13);
     expect(agosto.abiertos.filter((x) => x.estimado).map((x) => x.clave)).toEqual(['m1:inUse', 'm1:running']);
+    // La fracción con que se estimó viaja como gramos POR ROLLO: si el % cambia entre dos
+    // cierres, el consumo lo lee como otra medición (ajuste), no como consumo.
+    expect(agosto.abiertos.filter((x) => x.estimado).map((x) => x.gramosPorRolloEstimado)).toEqual([500, 150]);
 
     const reabierto = await servicio.reopenMonth(ORG, { month: '2026-08' }, AL_CIERRE);
     expect(reabierto.avisoDeImpacto.valorDelMes).toBe(13);

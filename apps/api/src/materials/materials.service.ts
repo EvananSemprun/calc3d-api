@@ -185,6 +185,9 @@ export class MaterialsService {
                 sealed: c.suma.sealed + c.sealed,
                 inUse: c.suma.inUse + c.inUse,
                 running: c.suma.running + c.running,
+                // Fase 2: los gramos ESTIMADOS se suman (los pesos no: una casilla pesa un rollo).
+                inUseGramosEstimados: sumarEstimados(c.suma.inUseGramosEstimados, c.inUseGramosEstimados),
+                runningGramosEstimados: sumarEstimados(c.suma.runningGramosEstimados, c.runningGramosEstimados),
                 needsBrandCheck: c.suma.needsBrandCheck || c.needsBrandCheck,
               },
             }),
@@ -287,4 +290,10 @@ export class MaterialsService {
     if (!found) throw new NotFoundException('Material no encontrado');
     return found;
   }
+}
+
+/** Suma dos estimados congelados; los dos en null (cierre viejo) siguen en null, no en 0. */
+function sumarEstimados(a: number | null | undefined, b: number | null | undefined): number | null {
+  if ((a ?? null) === null && (b ?? null) === null) return null;
+  return (a ?? 0) + (b ?? 0);
 }
