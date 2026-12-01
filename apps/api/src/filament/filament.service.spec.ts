@@ -15,9 +15,9 @@ import { FilamentService } from './filament.service';
 const ORG = 'org-A';
 
 const MATERIALES = [
-  { id: 'm1', name: 'PLA Creality Amarillo', type: 'PLA', brand: 'Creality', color: 'Amarillo', rollGrams: 1000, rollPrice: '20', status: 'ACTIVE', _count: { expenses: 0, stockCounts: 0, purchaseLines: 0 } },
-  { id: 'm2', name: 'PLA Bambu Blanco', type: 'PLA', brand: 'Bambu Lab', color: 'Blanco', rollGrams: 1000, rollPrice: '22', status: 'ACTIVE', _count: { expenses: 0, stockCounts: 0, purchaseLines: 0 } },
-  { id: 'm3', name: 'PLA Sunlu Biege', type: 'PLA', brand: 'Sunlu', color: 'Biege', rollGrams: 1000, rollPrice: '20', status: 'DISCONTINUED', _count: { expenses: 0, stockCounts: 0, purchaseLines: 0 } },
+  { id: 'm1', name: 'PLA Creality Amarillo', type: 'PLA', brand: 'Creality', color: 'Amarillo', rollGrams: 1000, rollPrice: '20', status: 'ACTIVE', createdAt: new Date('2026-03-01T12:00:00Z'), _count: { expenses: 0, stockCounts: 0, purchaseLines: 0 } },
+  { id: 'm2', name: 'PLA Bambu Blanco', type: 'PLA', brand: 'Bambu Lab', color: 'Blanco', rollGrams: 1000, rollPrice: '22', status: 'ACTIVE', createdAt: new Date('2026-03-01T12:00:00Z'), _count: { expenses: 0, stockCounts: 0, purchaseLines: 0 } },
+  { id: 'm3', name: 'PLA Sunlu Biege', type: 'PLA', brand: 'Sunlu', color: 'Biege', rollGrams: 1000, rollPrice: '20', status: 'DISCONTINUED', createdAt: new Date('2026-03-01T12:00:00Z'), _count: { expenses: 0, stockCounts: 0, purchaseLines: 0 } },
 ];
 
 /** Un mes cerrado, como lo guarda la tabla StockMonth. */
@@ -1435,5 +1435,79 @@ describe('Valor del inventario', () => {
 
     expect(r.valor.total).toBe(20);
     expect(r.valor.sinPrecio).toBe(3);
+  });
+});
+
+describe('Resumen del mes — fichas sin uso (conteo rápido, 2026-11-30)', () => {
+  const NOV = new Date('2026-11-01T00:00:00Z');
+  /** Noviembre cerrado: m1 con un rollo, m2 y m3 en 0. Compras según el caso. */
+  function noviembre(compras: { materialId: string; date: string }[], cerrado = true) {
+    const prisma = makePrisma();
+    prisma.stockMonth.findUnique.mockImplementation(async ({ where }: { where: { organizationId_month: { month: Date } } }) =>
+      cerrado && where.organizationId_month.month.getTime() === NOV.getTime() ? CERRADO : null,
+    );
+    prisma.stockCount.findMany.mockImplementation(async ({ where }: { where: { month: Date } }) =>
+      where.month.getTime() === NOV.getTime()
+        ? [
+            { materialId: 'm1', sealed: 1, inUse: 0, running: 0, needsBrandCheck: false },
+            { materialId: 'm2', sealed: 0, inUse: 0, running: 0, needsBrandCheck: false },
+          ]
+        : [],
+    );
+    prisma.expense.findMany.mockResolvedValue(
+      compras.map((c) => ({ materialId: c.materialId, quantity: 1, amount: '20', date: new Date(`${c.date}T00:00:00Z`) })),
+    );
+    return prisma;
+  }
+
+  it('un mes cerrado trae sinUso con nombre, marca y color', async () => {
+    const r = await service(noviembre([{ materialId: 'm2', date: '2026-08-15' }])).summary(ORG, '2026-11');
+    // m1 tiene un rollo; m3 está descontinuada: queda solo m2.
+    expect(r.sinUso).toEqual([{ materialId: 'm2', name: 'PLA Bambu Blanco', brand: 'Bambu Lab', color: 'Blanco' }]);
+  });
+
+  it('una compra dentro de la ventana la saca de la lista', async () => {
+    const r = await service(noviembre([{ materialId: 'm2', date: '2026-09-01' }])).summary(ORG, '2026-11');
+    expect(r.sinUso).toEqual([]);
+  });
+
+  it('un mes abierto trae sinUso vacío', async () => {
+    const r = await service(noviembre([], false)).summary(ORG, '2026-11');
+    expect(r.sinUso).toEqual([]);
+  });
+});
+
+describe('Conteo de stock — gramosPrevios: el peso congelado del mes pasado', () => {
+  const AGO = new Date('2026-08-01T00:00:00Z');
+  function agosto(cerrado = true) {
+    const prisma = makePrisma();
+    prisma.stockMonth.findUnique.mockImplementation(async ({ where }: { where: { organizationId_month: { month: Date } } }) =>
+      cerrado && where.organizationId_month.month.getTime() === AGO.getTime() ? CERRADO : null,
+    );
+    prisma.stockCount.findMany.mockImplementation(async ({ where }: { where: { month: Date } }) =>
+      where.month.getTime() === AGO.getTime()
+        ? [
+            { materialId: 'm1', sealed: 0, inUse: 1, running: 1, needsBrandCheck: false, inUseGramos: 600, runningGramos: 120 },
+            { materialId: 'm2', sealed: 1, inUse: 1, running: 0, needsBrandCheck: false, inUseGramos: null, runningGramos: null },
+          ]
+        : [],
+    );
+    return prisma;
+  }
+  const por = (filas: { materialId: string; gramosPrevios: unknown }[]) =>
+    Object.fromEntries(filas.map((f) => [f.materialId, f.gramosPrevios]));
+
+  it('trae los gramos congelados del mes anterior, por casilla', async () => {
+    const filas = await service(agosto()).stock(ORG, '2026-09');
+    expect(por(filas)).toEqual({
+      m1: { inUse: 600, running: 120 },
+      m2: { inUse: null, running: null },
+      m3: null, // no estaba en el conteo de agosto
+    });
+  });
+
+  it('con el mes anterior abierto viene null', async () => {
+    const filas = await service(agosto(false)).stock(ORG, '2026-09');
+    expect(filas.every((f) => f.gramosPrevios === null)).toBe(true);
   });
 });

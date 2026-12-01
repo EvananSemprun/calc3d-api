@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import {
   businessDateKey,
   canCloseMonth,
+  fichasSinUso,
   monthCloseDay,
   monthConsumption,
   monthKey,
@@ -190,6 +191,12 @@ export interface FilamentSummary {
   valor: ValorDelInventario;
   /** true si el mes está CERRADO: solo entonces el total, el consumo y la reposición son datos finales */
   complete: boolean;
+  /**
+   * Fichas que conviene DESCONTINUAR al cerrar este mes (`fichasSinUso` de shared):
+   * ACTIVE, 0 rollos y ninguna compra en este mes ni en los dos anteriores. Vacío
+   * si el mes está abierto. Es una sugerencia: la pantalla la ofrece con casillas.
+   */
+  sinUso: { materialId: string; name: string; brand: string | null; color: string | null }[];
 }
 
 /**
@@ -379,6 +386,11 @@ export class FilamentService {
         },
         carretesPrevios: ant
           ? { inUse: ant.inUseCarreteTipoId ?? null, running: ant.runningCarreteTipoId ?? null }
+          : null,
+        // Los gramos CONGELADOS del cierre anterior, de la misma fila `ant`: el modo rápido
+        // los muestra como referencia («Pesado el mes pasado: 600 g»), nunca los copia.
+        gramosPrevios: ant
+          ? { inUse: ant.inUseGramos ?? null, running: ant.runningGramos ?? null }
           : null,
         // Lo que ENTRÓ este mes, para OFRECERLO al contar. `null` y no 0 sin
         // recepciones: "no sé" y "cero" no son lo mismo (ver el contrato).
@@ -719,6 +731,23 @@ export class FilamentService {
     // de la pantalla tienen que coincidir.
     const valor: ValorDelInventario = { ...valorBase, rollosSinPesar: contarSinPesar(actual) };
 
+    // Las fichas sin uso, solo con el mes CERRADO (`actual` viene vacío si no, y entonces
+    // TODA ficha tendría 0 rollos). `createdAt` es un instante → `businessDateKey`;
+    // `date` de la compra es una fecha de negocio → `toISOString`.
+    const idsSinUso = cerrado
+      ? new Set(
+          fichasSinUso(
+            month,
+            materiales.map((m) => ({ id: m.id, status: m.status as MaterialStatus, creadaEl: businessDateKey(m.createdAt) })),
+            Object.fromEntries(actual.map((c) => [c.materialId, stockTotal(c)])),
+            comprasDelPromedio.map((c) => ({ materialId: c.materialId, date: c.date.toISOString().slice(0, 10) })),
+          ),
+        )
+      : new Set<string>();
+    const sinUso = materiales
+      .filter((m) => idsSinUso.has(m.id))
+      .map((m) => ({ materialId: m.id, name: m.name, brand: m.brand, color: m.color }));
+
     return {
       month,
       totalRolls,
@@ -732,6 +761,7 @@ export class FilamentService {
       averagePurchased: reposicion.averagePurchased,
       valor,
       complete: cerrado,
+      sinUso,
     };
   }
 

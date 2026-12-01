@@ -246,6 +246,15 @@ export interface StockCountRow extends StockCountParts {
    */
   carretesPrevios: { inUse: string | null; running: string | null } | null;
   /**
+   * Los gramos CONGELADOS de cada casilla abierta el mes ANTERIOR (balanza − carrete),
+   * de referencia para el modo rápido. `null` = ese mes no está cerrado o la ficha no
+   * estaba en su conteo; `null` en una casilla = no se pesó.
+   *
+   * ⚠️ Es REFERENCIA, nunca un valor a copiar: un peso es la medición de ese día y
+   * arrastrarlo valoraría como medido un rollo ya gastado (decisión 2026-11-30).
+   */
+  gramosPrevios: { inUse: number | null; running: number | null } | null;
+  /**
    * Los pesos ya GUARDADOS de ESTE mes, por casilla, con la forma que el panel
    * necesita para editarlos: lo que marcó la balanza y el tipo de carrete. El
    * peso del carrete y los gramos NO van: los pone el servidor al cerrar.
