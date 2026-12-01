@@ -4294,3 +4294,16 @@ estima» SOLO para los abiertos sin pesar**; una ficha sin precio sigue sin prec
 - Tres fakes de specs hubo que completarlos con `settings.findUnique` (el cierre lo lee
   dentro de la transacción): `cierre-con-peso`, `filament.service`, `multi-tenant.audit`.
   Un mock que no modela lo que la consulta pide rompe en cuanto la consulta crece.
+- ⚠️ **Revisión final (2026-12-01), dos arreglos con su test:**
+  - **Cambiar el % entre dos cierres es otra MEDICIÓN.** «Estimada» sola no distinguía con qué
+    fracción: subir de 50 % a 60 % daba −$2 de consumo por rollo que seguía en uso (−$28 con
+    los 14 de noviembre, y la alarma de conteo mal tipeado podía sonar). `valuarConteo` manda
+    `gramosPorRolloEstimado` y el motor trata «estimada con otros gramos por rollo» como cambio
+    de base (ajuste). Mutación: sacarlo tumba 2.
+  - **Unir fichas suma también los gramos estimados** (`sumarEstimados` en
+    `materials.service.ts`; los dos null siguen null). Sin eso un mes cerrado perdía el
+    estimado de la ficha absorbida. Los PESOS siguen sin sumarse (una casilla pesa un rollo).
+  - Anotado, no arreglado: re-cerrar un mes reabierto re-estima con el % de hoy y el aviso de
+    reabrir no lo dice; cambiar `rollGrams` mueve el valor de meses cerrados (ya pasaba con los
+    pesados); `comprasHasta` de la tarjeta no filtra `isInvestment` y `ConsumoService` sí
+    (previo a esta fase).
