@@ -2,7 +2,12 @@
 
 Fecha: 2026-12-01 · Repos: **nuevo** `calc3d-generador` (privado) + `calc3d-api` (un
 endpoint) + `calc3d-web` (una entrada de menú)
-Estado: **diseño, sin implementar.**
+Estado: **en producción desde el 2026-12-01.** Generador `ebbb24a` en
+https://calc3d-generador-production.up.railway.app, API `a786dac`, panel `0d9b72f`. Sin migración.
+Verificado contra producción: salud 200, todo lo demás 401 sin sesión, pase sin sesión 401,
+el ítem en el bundle publicado. **Pendiente de una persona:** el clic real desde el panel
+(el navegador de pruebas bloquea las pestañas nuevas). **Los broches llegaron rotos** en el
+código original (`app.py` y `engine/broches.py` desfasados) y siguen así.
 
 ## Por qué
 
