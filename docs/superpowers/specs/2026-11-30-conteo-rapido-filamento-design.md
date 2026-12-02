@@ -4,6 +4,17 @@ Fecha: 2026-11-30 · Repos: `calc3d-api` (shared, API, Prisma) + `calc3d-web` (p
 Punto de partida: shared `0.108.0`. Spec previo que este modifica:
 `2026-11-13-filamento-como-inventario-design.md`.
 
+> **Estado (2026-12-01): las tres fases están en producción.**
+> - Fase 1: API `664e668`, panel `3a20cc5`, migración `20261130100000_fechas_del_encargo`.
+> - Fase 2: API `c02690d`, panel `984f5de`, shared 0.110.0, migración
+>   `20261201100000_rollos_estimados`. El dueño reabrió y volvió a cerrar noviembre el
+>   01/12: los 20 rollos abiertos quedaron estimados (14 × 500 g, 6 × 150 g) y el
+>   inventario pasó de $175,00 a $349,08.
+> - Fase 3: API `2e4f84d`, panel `1d610fe`, shared 0.111.0, sin migración. Ese mismo día
+>   la lista de reposición pasó a ser un acordeón cerrado por defecto (panel `d26821e`).
+> - El consumo según los encargos sigue **pospuesto**; ver «Consumo según los encargos:
+>   medido el 2026-12-01» al final.
+
 ## Por qué
 
 El 30/11/2026 el dueño cerró noviembre: 33 fichas, 28 rollos (7 sin abrir, 14 en uso,
@@ -222,3 +233,24 @@ Cada fase es su propio lote de commits y su propio push (cada uno con OK del due
 - Fase 2: shared minor, migración de `Settings` y `StockCount`. Tras desplegar, el dueño
   reabre noviembre y lo vuelve a cerrar.
 - Fase 3: shared minor, sin migración.
+
+## Consumo según los encargos: medido el 2026-12-01
+
+El dueño pidió retomarlo después de desplegar la fase 3. Se midió en producción (solo
+lectura) y **sigue sin haber con qué**:
+
+| Lo que haría falta | Lo que había el 2026-12-01 |
+|---|---|
+| Saber cuándo se imprimió cada encargo | 0 de 61 encargos con `readyAt` o `deliveredAt` (se guardan desde el 30/11) |
+| Saber de qué ficha es cada línea | 1 de 61 encargos con una línea ligada a un producto (`productId`); el resto es texto libre |
+| Saber qué COLOR se gastó | Los 36 productos con costeo están costeados con «PLA (promedio)», no con un color |
+
+Aunque se junten las fechas, la app no sabría si un llavero salió en rojo o en negro. El
+requisito de fondo es que **una línea de encargo apunte a un filamento concreto** (una
+ficha de `Material`, o un mapeo de la opción «Color» de la tienda a una ficha), y eso
+cambia cómo se cargan los encargos: es una decisión del dueño, no un detalle técnico.
+
+Mientras tanto, lo que más mejora el pronóstico de la fase 3 es **pesar los rollos
+abiertos al cerrar el mes**: sin peso, un rollo que sigue «en uso» entre dos cierres
+aporta consumo 0. Volver a evaluarlo hacia febrero de 2027, con dos o tres meses de
+fechas de encargo.
