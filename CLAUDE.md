@@ -620,6 +620,33 @@ en el repo web: se sobrescribe al sincronizar.
     - **Auditoría multi-tenant**: `common/multi-tenant.audit.spec.ts` fija que las
       lecturas por id filtran por `organizationId`.
     - **Pendiente/infra (NO código)**: endurecer el origen (firewall, bindear a 127.0.0.1).
+  - **GENERADOR 3D: EL PASE (2026-12-01, sin migración ni cambio de shared)** —
+    `generator/`. El generador de archivos `.3mf` (lápices, árboles, adornos,
+    broches, uvas) es un **servicio aparte en Python**, repo **privado**
+    `calc3d-generador`. El panel lo abre en otra pestaña; esta API solo emite el
+    pase. Spec: `docs/superpowers/specs/2026-12-01-generador-3d-en-el-ecosistema-design.md`.
+    - `POST /generator/pass` (tras `JwtAuthGuard`, sin cuerpo) → `{ url }` =
+      `{GENERATOR_URL}/entrar#pase=<jwt>`. El pase es un JWT HS256 de **60 s**
+      con `sub`, `organizationId`, `aud: 'generador'` y `jti`; el generador lo
+      canjea **una sola vez** por una cookie de sesión suya.
+    - ⚠️ **Se firma con `GENERATOR_PASS_SECRET`, NUNCA con `JWT_SECRET`.** El
+      generador conoce el secreto del pase: con el mismo, podría firmar tokens
+      del dueño, y un pase serviría como token de esta API. `generator-config.ts`
+      rechaza que sean iguales **en cualquier entorno**, y por eso el módulo usa
+      un `JwtModule.register({})` propio en vez del de `AuthModule`.
+    - ⚠️ **El pase va en el FRAGMENTO (`#`), no en la query**: el fragmento no
+      viaja al servidor, así que no queda en logs ni en el `Referer`.
+    - El pase lleva lo mínimo: ni correo, ni nombre, ni rol.
+    - Sin `GENERATOR_URL` o sin el secreto → **503** y la API arranca igual (como
+      R2). Mal configurado (secreto corto en producción, igual a `JWT_SECRET`,
+      URL sin `http`) → **no arranca**.
+    - Regresión: `generator/generator-pass.spec.ts` (22). Mutaciones: sin guard
+      **2**, firmado con el secreto del panel **2**, sin audiencia **2**, pase en
+      la query **9**, `jti` fijo **1**, pase de una hora **1**, aceptar el mismo
+      secreto **2**, sin mínimo de largo **1**, correo en el pase **1**.
+    - Verificado de punta a punta el 2026-12-01: un pase emitido por
+      `GeneratorPassService` lo canjea `verificar_pase` del generador, y el
+      segundo canje se rechaza.
   - **Publicidad / ROI (Fase 1)** (`campaigns/campaigns.module.ts`,
     `features/campaigns/`): modelo `Campaign` (nombre, plataforma, objetivo, estado,
     fechas, presupuesto USD). El **"gastado real" se DERIVA** de los `Expense`
