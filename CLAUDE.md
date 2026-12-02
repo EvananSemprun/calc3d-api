@@ -169,6 +169,26 @@ en el repo web: se sobrescribe al sincronizar.
     guarda). ⚠️ **Es PRIVADO**: no está en la lista blanca de
     `store-public.service.ts` y tres tests fallan si alguien lo agrega. Spec:
     `docs/superpowers/specs/2026-11-29-texto-de-promocion-design.md`.
+  - **TEXTO DE PROMOCIÓN: `{opciones}`, `{dias}` Y `{tramos}` EN LISTA (2026-12-02, shared
+    0.113.0, sin migración)** — `calc/texto-promo.ts`. Los datos son seis
+    (`DATOS_DE_PROMO`, en el orden del menú del panel).
+    - `{tramos}` sale **un tramo por línea** (`• Desde 10 u: $1,25 c/u`); el formato viejo
+      en una línea (`10 u: $1,25 · 20 u: …`) ya no existe. Los textos guardados no se
+      tocaron: cambia lo que sale al copiar.
+    - `{dias}`: `Listo en 2 días`, con las opciones que tardan distinto entre paréntesis,
+      agrupadas por días (`(25 cm y 30 cm: 3 días)`). Sin dato: `Entrega a convenir`.
+      ⚠️ **0 días es el campo vacío del formulario, no «listo hoy».**
+    - `{opciones}`: el grupo que CAMBIA el precio va en lista con el precio final
+      (lista + su recargo, también si es negativo); el que no, en una línea
+      (`Color: rojo, verde o blanco`). ⚠️ Con dos grupos que cambian el precio, **cada
+      lista suma solo SU recargo**: no se combinan.
+    - ⚠️ **Un precio entero sale sin decimales** (`$6`, no `$6,00`), en los seis datos.
+      Se redondea a centavos ANTES de decidir.
+    - Los nombres de las opciones salen como están escritos en la ficha (no se pasan a
+      minúscula: rompería «PLA»).
+    - Regresión: `calc/texto-promo.spec.ts` (32). Mutaciones: enteros con decimales **5**,
+      no sumar el precio de lista **3**, tramos en una línea **3**, recargo negativo
+      ignorado **1**, 0 días tomado como dato **1**.
   - **ENCARGOS DESDE PRODUCTOS (2026-11-28, shared 0.107.0, sin migración)** —
     una línea de encargo puede salir de una ficha de la tienda. Spec:
     `docs/superpowers/specs/2026-11-28-encargos-desde-productos-design.md`.

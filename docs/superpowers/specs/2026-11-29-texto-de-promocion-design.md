@@ -60,3 +60,34 @@ texto para promocionarlo por WhatsApp y copiarlo desde la tarjeta del listado
 5. La API pública de la tienda no devuelve `promoText`.
 
 **Aprobado por el dueño el 2026-11-29.**
+
+
+## Ampliación del 2026-12-02: `{opciones}`, `{dias}` y `{tramos}` en lista (shared 0.113.0)
+
+Pedido del dueño, aprobado ese día. Sin migración.
+
+**Por qué:** el texto de WhatsApp salía con los tramos en una sola línea y sin decir ni los
+tamaños ni cuánto tarda, que es lo primero que pregunta el cliente.
+
+**Qué hace cada dato**
+- `{tramos}`: un tramo por línea, `• Desde 10 u: $1,25 c/u`.
+- `{dias}`: `Listo en 2 días`; con opciones que tardan distinto,
+  `Listo en 2 días (25 cm y 30 cm: 3 días)`; sin dato, `Entrega a convenir`.
+- `{opciones}`: los grupos que cambian el precio, en lista con el precio final (lista +
+  recargo); los que no, en una línea (`Color: rojo, verde, marrón o blanco`).
+- Los tres están en el menú «Insertar» y tienen su aviso cuando van a salir vacíos.
+
+**Caminos considerados**
+- Calcular los textos en el panel: descartado, la regla del texto ya vive en `shared` y
+  ahí están sus tests.
+- Combinar los recargos de dos grupos en una tabla N×M: descartado, ilegible en WhatsApp.
+
+**Decisiones del autor, aceptadas por el dueño**
+1. Un precio entero sale sin decimales (`$6`), también en `{precio}` y `{tramos}`.
+2. Los nombres de las opciones salen como están escritos en la ficha.
+3. Con dos grupos que cambian el precio, cada lista suma solo su recargo.
+4. El formato viejo de `{tramos}` en una línea desaparece.
+
+**Cómo se comprueba:** el Reno copia sus cuatro tamaños en lista con «Listo en 2 días
+(25 cm y 30 cm: 3 días)», y los Identificadores copian sus tramos uno debajo del otro.
+Ambos casos son tests de `calc/texto-promo.spec.ts`.
