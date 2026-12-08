@@ -2229,8 +2229,30 @@ en el repo web: se sobrescribe al sincronizar.
     - **ventas** = `Sale` del mes + pedidos entregados en el mes (la misma
       cuenta que el Dashboard llama ingresos).
     - **encargos** = cantidad de pedidos del mes.
-    - **clientes nuevos** = los de PRIMERA compra en el mes; no alcanza con
-      contar clientes con actividad (un recurrente no vuelve a ser nuevo).
+    - **clientes nuevos** = los que LLEGARON en el mes; un recurrente no
+      vuelve a ser nuevo. ⚠️ **Desde 2026-12-08 (shared 0.114.0) se cuenta por
+      la CREACIÓN, no por la entrega** (pedido del dueño): diciembre marcaba 8
+      cuando llegaron 5, porque #46, #60 y #62 se tomaron en noviembre y se
+      entregaban en diciembre. Las **ventas** de la meta siguen por entrega.
+      - La regla vive en `shared/calc/clientes-nuevos.ts` (`llegadaDeCliente`,
+        `clientesNuevosDelMes`). El día de un encargo es el MENOR entre su
+        creación (instante → `businessDateKey`, hora de Venezuela) y su entrega
+        (día guardado → `toISOString`). ⚠️ El mínimo NO es adorno: los
+        encargos importados del Excel se crearon el 07/09 con entregas de
+        febrero a agosto, y sin él todos esos clientes serían «nuevos» en
+        septiembre.
+      - Un encargo CANCELADO o sin fecha de entrega cuenta por su creación (es
+        la llegada del cliente aunque no se haya concretado): así IwaIwa (#47)
+        entró en noviembre.
+      - `GET /goals/new-clients?month=` devuelve la lista (nombre, encargo con
+        el que llegó o `null` = venta de mostrador, día). Sale de la MISMA
+        consulta y función que el conteo, así no pueden discrepar.
+      - Medido en producción, viejo → nuevo: ago 1→1, sep 14→14, oct 10→10,
+        **nov 13→17, dic 8→5**. La sugerencia de metas toma ese historial.
+      - Regresión: `calc/clientes-nuevos.spec.ts` (12, con los encargos reales
+        de nov/dic) y `goals.service.spec.ts`. Mutaciones: contar por entrega
+        **6**, día en UTC **1**, sin el mínimo con la entrega **1**, sin
+        desempate **1**, sin filtro de organización **4**.
     Helpers puros en `shared/calc/goal.ts`; `goalProgress` **no se recorta**
     arriba de 1 (a diferencia de `breakEvenProgress`): pasarse de la meta es
     información. Import: `prisma/import-metas.mjs`, que **verifica la

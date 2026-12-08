@@ -6,6 +6,14 @@ const service = (p: unknown) => new GoalsService(p as never);
 
 const d = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 
+type Cliente = {
+  id?: string;
+  name?: string;
+  organizationId: string;
+  orders: { code: number; createdAt: Date; deliveryDate: Date | null }[];
+  sales: { date: Date }[];
+};
+
 /**
  * Un mock que MODELA la base, no que devuelve lo que al test le conviene.
  *
@@ -18,7 +26,7 @@ const d = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 function baseFalsa({
   ventas = [] as { organizationId: string; date: Date; amount: number }[],
   pedidos = [] as { organizationId: string; deliveryDate: Date | null; lines: unknown }[],
-  clientes = [] as { organizationId: string; orders: { deliveryDate: Date | null }[]; sales: { date: Date }[] }[],
+  clientes = [] as Cliente[],
   metas = [] as { id: string; organizationId: string; month: Date; salesTarget: number; ordersTarget: number; newClientsTarget: number; notes: string | null }[],
 } = {}) {
   const enRango = (valor: Date | null, cond: { gte?: Date; lt?: Date; not?: null } | undefined) => {
@@ -143,6 +151,44 @@ describe('GoalsService.realesPorMes', () => {
     expect(r.get('2026-05')?.newClients).toBe(1);
   });
 
+  it('un cliente es nuevo el mes en que se CREÓ su encargo, no el de la entrega', async () => {
+    // El #46 real: tomado el 09/11, se entrega el 31/12.
+    const p = baseFalsa({
+      clientes: [
+        {
+          id: 'c46',
+          name: 'tio jen',
+          organizationId: ORG,
+          orders: [{ code: 46, createdAt: new Date('2026-11-09T12:32:00Z'), deliveryDate: d('2026-12-31') }],
+          sales: [],
+        },
+      ],
+    });
+
+    const r = await service(p).realesPorMes(ORG, d('2026-11-01'), d('2027-01-01'));
+
+    expect(r.get('2026-11')?.newClients).toBe(1);
+    expect(r.get('2026-12')?.newClients).toBe(0);
+  });
+
+  it('las VENTAS de la meta siguen contando por la entrega', async () => {
+    const p = baseFalsa({
+      pedidos: [pedido(ORG, '2026-12-31', 25)],
+      clientes: [
+        {
+          organizationId: ORG,
+          orders: [{ code: 46, createdAt: new Date('2026-11-09T12:32:00Z'), deliveryDate: d('2026-12-31') }],
+          sales: [],
+        },
+      ],
+    });
+
+    const r = await service(p).realesPorMes(ORG, d('2026-11-01'), d('2027-01-01'));
+
+    expect(r.get('2026-12')).toMatchObject({ sales: 25, orders: 1 });
+    expect(r.get('2026-11')).toMatchObject({ sales: 0, orders: 0 });
+  });
+
   it('no mira los datos de otra organización', async () => {
     const p = baseFalsa({
       ventas: [venta(ORG, '2026-03-10', 40), venta(OTRA, '2026-03-11', 999)],
@@ -162,6 +208,53 @@ describe('GoalsService.realesPorMes', () => {
     const r = await service(p).realesPorMes(OTRA, d('2026-03-01'), d('2026-04-01'));
 
     expect(r.get('2026-03')?.sales).toBe(999);
+  });
+});
+
+describe('GoalsService.nuevosDelMes', () => {
+  const clientes: Cliente[] = [
+    {
+      id: 'c63',
+      name: 'Adrian Oropeza',
+      organizationId: ORG,
+      orders: [{ code: 63, createdAt: new Date('2026-12-02T21:18:00Z'), deliveryDate: d('2026-12-05') }],
+      sales: [],
+    },
+    {
+      id: 'c62',
+      name: 'Nellys Vargas',
+      organizationId: ORG,
+      orders: [{ code: 62, createdAt: new Date('2026-11-30T22:28:00Z'), deliveryDate: d('2026-12-02') }],
+      sales: [],
+    },
+    {
+      id: 'otra',
+      name: 'De otro negocio',
+      organizationId: OTRA,
+      orders: [{ code: 1, createdAt: new Date('2026-12-03T15:00:00Z'), deliveryDate: null }],
+      sales: [],
+    },
+  ];
+
+  it('lista nombre, primer encargo y día de llegada, y su número coincide con el conteo', async () => {
+    const p = baseFalsa({ clientes });
+
+    const lista = await service(p).nuevosDelMes(ORG, '2026-12');
+    const reales = await service(p).actuals(ORG, '2026-12');
+
+    expect(lista).toEqual({
+      month: '2026-12',
+      clients: [{ clientId: 'c63', name: 'Adrian Oropeza', day: '2026-12-02', orderCode: 63 }],
+    });
+    expect(reales.newClients).toBe(lista.clients.length);
+  });
+
+  it('no trae clientes de otra organización (y desde la suya sí se ven)', async () => {
+    const p = baseFalsa({ clientes });
+
+    expect((await service(p).nuevosDelMes(OTRA, '2026-12')).clients.map((c) => c.name)).toEqual([
+      'De otro negocio',
+    ]);
   });
 });
 

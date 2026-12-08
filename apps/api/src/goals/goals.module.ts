@@ -16,7 +16,9 @@ import {
   GoalUpsertSchema,
   MonthSchema,
   businessDateKey,
+  clientesNuevosDelMes,
   goalProgress,
+  llegadaDeCliente,
   goalsSummary,
   monthKey,
   monthStart,
@@ -24,6 +26,8 @@ import {
   seasonalCheck,
   suggestGoals,
   type GoalSuggestionQueryDto,
+  type ActividadDeCliente,
+  type ClienteNuevo,
   type GoalUpsertDto,
   type HistoricMonth,
   type OrderLine,
@@ -44,9 +48,12 @@ import { PrismaService } from '../prisma/prisma.service';
  *    misma cuenta que el Dashboard llama ingresos; si acá se contara distinto,
  *    la meta diría una cosa y el Dashboard otra.
  *  - **encargos**: cuántos pedidos se entregaron en el mes.
- *  - **clientes nuevos**: los que tuvieron su PRIMERA compra en el mes. Un
- *    cliente que ya te compró antes no vuelve a ser nuevo, aunque compre otra
- *    vez — por eso no alcanza con contar clientes con actividad.
+ *  - **clientes nuevos**: los que LLEGARON en el mes —su primer encargo
+ *    CREADO o su primera venta de mostrador—, no los de su primera entrega
+ *    (cambió el 2026-12-08: diciembre marcaba 8 cuando llegaron 5). La regla
+ *    vive en `shared` (`llegadaDeCliente`), y la lista que muestra el panel
+ *    sale de la MISMA función, así el número y la lista no pueden discrepar.
+ *    Un cliente que ya te compró antes no vuelve a ser nuevo.
  */
 const total = (lines: unknown) =>
   ((lines ?? []) as OrderLine[]).reduce((s, l) => s + l.quantity * l.unitPrice, 0);
@@ -122,14 +129,8 @@ export class GoalsService {
         select: { deliveryDate: true, lines: true },
       }),
       // Para "cliente nuevo" hace falta TODA su historia, no solo la del rango:
-      // si su primera compra fue antes, en este mes no es nuevo.
-      this.prisma.client.findMany({
-        where: { organizationId },
-        select: {
-          orders: { select: { deliveryDate: true } },
-          sales: { select: { date: true } },
-        },
-      }),
+      // si llegó antes, en este mes no es nuevo.
+      this.actividadDeClientes(organizationId),
       // Desde cuándo hay con qué contar cada métrica. Sin filtro de rango a
       // propósito: la frontera no depende de lo que se esté mirando.
       this.prisma.sale.findFirst({
@@ -163,28 +164,26 @@ export class GoalsService {
       b.sales += total(p.lines);
       b.orders += 1;
     }
-    for (const c of clientes) {
-      const fechas = [
-        ...c.orders.map((o) => o.deliveryDate),
-        ...c.sales.map((s) => s.date),
-      ].filter((f): f is Date => !!f);
-      if (!fechas.length) continue;
-      const primera = new Date(Math.min(...fechas.map((f) => f.getTime())));
-      const mes = monthKey(primera);
+    const llegadas = clientes
+      .map(llegadaDeCliente)
+      .filter((l): l is ClienteNuevo => l != null)
+      .map((l) => l.day.slice(0, 7));
+    for (const mes of llegadas) {
       // Solo cuenta si cae DENTRO del rango pedido: la consulta de clientes no
-      // lo filtra porque necesita la historia completa para saber cuál fue la
-      // primera compra.
+      // lo filtra porque necesita la historia completa para saber cuándo llegó.
       if (mes >= monthKey(desde) && mes < monthKey(hasta)) bucket(mes).newClients += 1;
     }
 
-    // La frontera de "sin datos", por métrica. Un cliente estrena su primera
-    // compra con una venta o con un pedido entregado, así que su frontera es la
-    // más temprana de las dos, igual que la de ventas.
+    // La frontera de "sin datos", por métrica.
     const mesDe = (d?: Date | null) => (d ? monthKey(d) : null);
     const mVenta = mesDe(primeraVenta?.date);
     const mPedido = mesDe(primerPedido?.deliveryDate);
-    const primeros = [mVenta, mPedido].filter((x): x is string => x != null).sort();
-    const desdeActividad = primeros[0] ?? null;
+    const masTemprano = (...meses: (string | null)[]) =>
+      meses.filter((x): x is string => x != null).sort()[0] ?? null;
+    const desdeActividad = masTemprano(mVenta, mPedido);
+    // Un cliente llega con una venta o con un encargo CREADO, así que su
+    // frontera es la primera llegada, no el primer encargo entregado.
+    const desdeLlegadas = masTemprano(mVenta, ...llegadas);
 
     const alcanza = (mes: string, frontera: string | null) => frontera != null && mes >= frontera;
 
@@ -195,7 +194,7 @@ export class GoalsService {
       b.hayDatos = {
         sales: alcanza(mes, desdeActividad),
         orders: alcanza(mes, mPedido),
-        newClients: alcanza(mes, desdeActividad),
+        newClients: alcanza(mes, desdeLlegadas),
       };
       b.sales = round2(b.sales);
     }
@@ -357,6 +356,30 @@ export class GoalsService {
     return { month, sales: r.sales, orders: r.orders, newClients: r.newClients };
   }
 
+  /**
+   * Toda la historia de cada cliente, en la forma que pide `llegadaDeCliente`.
+   * Una sola consulta para el conteo y para la lista: si cada uno armara la
+   * suya, el día que una cambie el número y la lista dirían cosas distintas.
+   */
+  private async actividadDeClientes(organizationId: string): Promise<ActividadDeCliente[]> {
+    const filas = await this.prisma.client.findMany({
+      where: { organizationId },
+      select: {
+        id: true,
+        name: true,
+        orders: { select: { code: true, createdAt: true, deliveryDate: true } },
+        sales: { select: { date: true } },
+      },
+    });
+    return filas.map((c) => ({ clientId: c.id, name: c.name, orders: c.orders, sales: c.sales }));
+  }
+
+  /** Los clientes que llegaron en el mes, para la lista del panel. Solo lectura. */
+  async nuevosDelMes(organizationId: string, month: string): Promise<{ month: string; clients: ClienteNuevo[] }> {
+    const clientes = await this.actividadDeClientes(organizationId);
+    return { month, clients: clientesNuevosDelMes(clientes, month) };
+  }
+
   /** La meta de un mes puntual, para la tarjeta del Dashboard. */
   async forMonth(organizationId: string, month: string) {
     const { months } = await this.list(organizationId);
@@ -380,6 +403,15 @@ export class GoalsController {
     @Query(new ZodValidationPipe(GoalSuggestionQuerySchema)) q: GoalSuggestionQueryDto,
   ) {
     return this.service.suggestion(user.organizationId, q);
+  }
+
+  /** Los clientes nuevos de un mes, con cuándo y cómo llegó cada uno. Solo lectura. */
+  @Get('new-clients')
+  newClients(
+    @CurrentUser() user: AuthUser,
+    @Query(new ZodValidationPipe(GoalSuggestionQuerySchema.pick({ month: true }))) q: { month: string },
+  ) {
+    return this.service.nuevosDelMes(user.organizationId, q.month);
   }
 
   /** Lo real de un mes, exista o no su meta. Solo lectura. */
