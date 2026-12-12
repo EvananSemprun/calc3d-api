@@ -24,10 +24,11 @@ en el repo web: se sobrescribe al sincronizar.
   cálculo puro** (decimal.js). Sin Nest ni DB. Tests Jest (caso del llavero).
   Emite **doble build**: CJS (`dist/cjs`, lo consume Nest) y ESM (`dist/esm`,
   lo consume el front). Si cambias `shared`, recompílalo antes de usarlo en api.
-- `apps/api` — NestJS + Prisma (PostgreSQL). **App de un solo dueño**: hay login
-  (JWT + refresh tokens) pero **sin registro público** — la cuenta del dueño se crea
-  con el `seed`. La plomería multi-tenant (`organizationId` en todas las tablas, rol
-  OWNER/COLLABORATOR) se conserva pero fijada a **una sola organización**. CRUD de
+- `apps/api` — NestJS + Prisma (PostgreSQL). **Un solo negocio, varias cuentas**:
+  hay login (JWT + refresh tokens) pero **sin registro público** — la primera cuenta se
+  crea con el `seed` y las demás las crea el Dueño (ver «Roles, permisos, tokens y
+  actividad»). La plomería multi-tenant (`organizationId` en todas las tablas) se
+  conserva pero fijada a **una sola organización**. CRUD de
   catálogos, presupuestos, `POST /calc` y export PDF/CSV. Prefijo global `/api`.
   - **Módulo de finanzas** (`sales`, `expenses`): CRUD con filtro `?from&to` +
     `POST /sales/from-quote` (convierte un presupuesto en venta). Modelos `Sale`
@@ -40,7 +41,7 @@ en el repo web: se sobrescribe al sincronizar.
     de filamento aparte: una compra de filamento es un `Expense` con `materialId` +
     cantidad. Relación **1 catálogo ↔ N gastos**
     (compra inicial + recompras/mantenimientos), así no se duplica la identidad.
-    Visible a OWNER y COLLABORATOR. Nota: los `Decimal` de Prisma llegan como
+    La ven los tres roles; la escribe el Dueño (el Operador solo crea ventas). Nota: los `Decimal` de Prisma llegan como
     **string** en JSON; el front los convierte con `Number()`.
   - **Multi-moneda (tasas con nombre)** (`exchange-rates/`): tabla `ExchangeRate`
     **append-only**; la IDENTIDAD de una tasa es su `label` (nombre libre, ej.
@@ -603,10 +604,40 @@ en el repo web: se sobrescribe al sincronizar.
       y dos arreglos de UI — el **`Select` que en móvil se cerraba solo al abrir
       el teclado** (no autofoco en táctil + ignora el cierre por `resize`) y el
       botón **Editar** del detalle de campaña, que no existía en móvil.
+  - **ROLES, PERMISOS, TOKENS Y ACTIVIDAD (2026-12-11, migración
+    `20261211100000_roles_tokens_actividad`)** — spec y plan con esa fecha en
+    `docs/superpowers/`.
+    - **UN solo mapa rol → acciones**: `packages/shared/src/permisos.ts`. La API niega
+      con él y el panel esconde con él. Dueño: todo. Operador: encargos, abonos, ventas,
+      contactos, productos en borrador y confirmar la bandeja. Lector: nada salvo su
+      perfil y previsualizar un cálculo. **Ver es libre para los tres** (decisión del
+      dueño: también costos y márgenes), salvo usuarios, tokens y actividad.
+    - **Dos guards globales** (`permisos/`): `AutenticacionGuard` (sesión o token) y
+      `PermisosGuard`. ⚠️ **Niegan por defecto**: una ruta que escribe sin `@Permiso`
+      responde 403 hasta al Dueño. Para agregar una ruta: `@Permiso('acción')` (si la
+      acción es nueva, va en el mapa con su etiqueta), `@Entidad('order')` si la actividad
+      tiene que enlazar el registro, `@SoloDueno()` para lecturas reservadas,
+      `@SinToken()` para lo que un token no debe leer y `@Publica()` para lo abierto.
+      `permisos-cobertura.spec.ts` recorre TODAS las rutas y fija la lista exacta de
+      las que escribe cada rol.
+    - ⚠️ **Lo que depende de los CAMPOS no lo ve el guard**: cancelar o editar un encargo
+      cerrado (`reglas-de-encargo.ts`) y el precio de un publicado
+      (`reglas-de-producto.ts`: precio, tachado, tramos, recargos, mínimo y `input`). Los
+      servicios reciben `rol` como parámetro OBLIGATORIO: olvidarlo no compila.
+    - ⚠️ **El rol se lee de la base en cada petición, no del JWT**: cambiar un rol o
+      desactivar una cuenta vale al instante, con el token viejo todavía vivo. Un rol
+      desconocido se trata como Lector (`rolSeguro`).
+    - **Tokens de API** (`api-tokens/`): solo GET, se muestran UNA vez y se guardan como
+      hash. Revocarlos corta en la petición siguiente.
+    - **Actividad** (`actividad/`): un interceptor global anota cada escritura que salió
+      bien (quién, con qué rol, qué acción y sobre qué registro). Nombre y rol quedan
+      congelados. No guarda el antes y el después (decisión del dueño).
+    - Regresión: `permisos/roles.e2e.spec.ts` (HTTP real, guards reales, Prisma en
+      memoria) + los specs de cada carpeta.
   - **Autenticación y seguridad de cuentas** — `auth/` + `mail/mail.module.ts`:
     - **Login del dueño** (`POST /auth/login`): **no hay registro público**; la cuenta
-      se crea con el `seed` (ver Comandos). Roles OWNER/COLLABORATOR se conservan en el
-      modelo (un solo usuario = OWNER).
+      se crea con el `seed` (ver Comandos). Roles `OWNER`/`OPERATOR`/`READER`
+      (`COLLABORATOR` ya no existe: la migración lo pasó a `READER`).
     - **Refresh tokens rotatorios** (`auth/token.service.ts`, tablas `RefreshToken`
       /`AuthToken`): access token JWT **corto** (`JWT_EXPIRES_IN`) + refresh opaco
       (48 bytes) guardado como **hash sha256** (nunca en claro). `POST /auth/refresh`
@@ -3779,9 +3810,9 @@ cuántos contadores hay, y es el único que distingue las hipótesis.
     helmet (`same-origin`) **rompe las descargas** del panel (Excel, CSV, PDF),
     que vive en otro origen. Verificado con una descarga real de 1,2 MB.
 - **`common/guard-de-controllers.audit.spec.ts`**: falla si un controller nuevo
-  nace sin `JwtAuthGuard`, y exige que **todo público tenga rate limiting**. La
-  autenticación acá es *opt-in* (no hay guard global), así que lo nuevo nace
-  abierto y nada avisa.
+  nace sin `JwtAuthGuard`, y exige que **todo público tenga rate limiting**. Desde
+  el 2026-12-11 hay guards GLOBALES: lo nuevo nace **cerrado** (pide sesión, y si
+  escribe pide `@Permiso`), y lo público se marca con `@Publica()`.
   - ⚠️ **El primer intento reportó 7 falsos positivos** y el número delató al
     instrumento: la expresión regular iba del `@Controller` al `export class`,
     y **el `@UseGuards` suele ir ARRIBA**. Se recorre línea por línea.
