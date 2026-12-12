@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { isDeepStrictEqual } from 'node:util';
 import { precioConTramos, puede, type Rol, type StorePriceTier, type StoreProductUpdateDto } from '@calc3d/shared';
 import { negar } from './permisos.guard';
@@ -84,12 +85,25 @@ export function camposDePrecioCambiados(
   return cambios;
 }
 
+/**
+ * Cada grupo y cada opción, una sola vez. ⚠️ Es una guarda de PRECIO: al guardar se
+ * aplican en orden y gana la última, así que repetir una opción con recargo 0 lo
+ * anulaba sin que `recargos` lo viera.
+ */
+function exigirIdsUnicos(grupos: NonNullable<StoreProductUpdateDto['optionGroups']>): void {
+  const ids = grupos.flatMap((g) => [g.id, ...g.options.map((o) => o.id)]).filter(Boolean);
+  if (new Set(ids).size !== ids.length) {
+    throw new BadRequestException('Hay un grupo o una opción repetida. Recarga la ficha y vuelve a guardar.');
+  }
+}
+
 /** Lo que `PermisosGuard` no ve: publicar, ocultar y el precio de un publicado. */
 export function exigirReglasDeProducto(
   rol: Rol,
   actual: { visible: boolean } & ProductoParaPrecio,
   dto: StoreProductUpdateDto,
 ): void {
+  if (dto.optionGroups) exigirIdsUnicos(dto.optionGroups);
   if (
     dto.visible !== undefined &&
     dto.visible !== actual.visible &&

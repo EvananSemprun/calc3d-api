@@ -1,4 +1,4 @@
-import { ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { StoreProductUpdateDto } from '@calc3d/shared';
 import { camposDePrecioCambiados, exigirReglasDeProducto } from './reglas-de-producto';
@@ -98,6 +98,21 @@ describe('Reglas de un producto por rol', () => {
     expect(
       operador({ optionGroups: grupo([GRANDE, { value: 'Gratis', priceDeltaUsd: 0 }]) }, todasConRecargo),
     ).toThrow(PRECIO);
+  });
+
+  // El ataque: la comparación veía el +1,5 y no el 0 repetido, y al guardar ganaba el último.
+  it.each<[string, StoreProductUpdateDto['optionGroups']]>([
+    ['opción', grupo([CHICO, GRANDE, { ...GRANDE, priceDeltaUsd: 0 }])],
+    ['grupo', [...grupo([CHICO, GRANDE]), ...grupo([CHICO])]],
+  ])('repetir el id de una %s se rechaza, para cualquier rol', (_, optionGroups) => {
+    for (const rol of ['OPERATOR', 'OWNER'] as const) {
+      expect(() => exigirReglasDeProducto(rol, publicado, { ...formulario, optionGroups })).toThrow(BadRequestException);
+    }
+  });
+
+  it('varias opciones nuevas, todavía sin id, no son repetidas', () => {
+    const nuevas = [{ value: 'Mini', priceDeltaUsd: 0 }, { value: 'Micro', priceDeltaUsd: 0 }];
+    expect(operador({ ...formulario, optionGroups: grupo([CHICO, GRANDE, ...nuevas]) })).not.toThrow();
   });
 
   it('en un borrador el precio es libre', () => {
