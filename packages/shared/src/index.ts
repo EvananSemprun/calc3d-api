@@ -1,4 +1,5 @@
 // Contratos compartidos entre front y back: schemas Zod, tipos y motor de cálculo.
+export * from './permisos';
 export * from './schemas/calc';
 export * from './schemas/api';
 export * from './schemas/store';

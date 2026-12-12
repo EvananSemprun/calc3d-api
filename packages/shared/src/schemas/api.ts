@@ -3,6 +3,7 @@ import { OBLIGATION_SOURCES } from '../calc/obligations';
 import { GROWTH_LEVELS, type GrowthLevel } from '../calc/goal';
 import { isCalendarDay } from '../calc/stock';
 import { TIPOS_DE_DESCUENTO, precioNetoConDescuento } from '../calc/purchase-invoice';
+import { ROLES, type Accion, type Rol } from '../permisos';
 
 /**
  * Si un componente del CATÁLOGO se usa por pieza o una sola vez por pedido.
@@ -179,11 +180,11 @@ export interface AuthTokensResponse {
     id: string;
     email: string;
     organizationId: string;
-    role: 'OWNER' | 'COLLABORATOR';
+    role: Rol;
   };
 }
 
-export const RoleSchema = z.enum(['OWNER', 'COLLABORATOR']);
+export const RoleSchema = z.enum(ROLES);
 export type RoleDto = z.infer<typeof RoleSchema>;
 
 /** Editar mi propio perfil. La contraseña es opcional (solo si se cambia). */
@@ -194,23 +195,84 @@ export const UpdateMeSchema = z.object({
 });
 export type UpdateMeDto = z.infer<typeof UpdateMeSchema>;
 
-/** Crear un usuario (lo hace el dueño). */
+/**
+ * Crear un usuario (lo hace el Dueño, que le pasa el correo y la contraseña).
+ * ⚠️ El rol NO tiene default: se elige siempre.
+ */
 export const UserCreateSchema = z.object({
-  name: z.string().min(1, 'El nombre es obligatorio'),
+  name: z.string().trim().min(1, 'El nombre es obligatorio').max(80),
   email: z.string().email('Correo inválido'),
   password: z.string().min(8, 'La contraseña debe tener al menos 8 caracteres'),
-  role: RoleSchema.default('COLLABORATOR'),
+  role: RoleSchema,
 });
 export type UserCreateDto = z.infer<typeof UserCreateSchema>;
 
-/** Editar un usuario (lo hace el dueño). Contraseña opcional. */
-export const UserUpdateSchema = z.object({
-  name: z.string().min(1).optional(),
-  email: z.string().email('Correo inválido').optional(),
-  password: z.string().min(8, 'La contraseña debe tener al menos 8 caracteres').optional(),
-  role: RoleSchema.optional(),
+export const UserRoleUpdateSchema = z.object({ role: RoleSchema });
+export type UserRoleUpdateDto = z.infer<typeof UserRoleUpdateSchema>;
+
+/** Contraseña nueva que el Dueño le pone a alguien que la olvidó. */
+export const UserPasswordSchema = z.object({
+  password: z.string().min(8, 'La contraseña debe tener al menos 8 caracteres'),
 });
-export type UserUpdateDto = z.infer<typeof UserUpdateSchema>;
+export type UserPasswordDto = z.infer<typeof UserPasswordSchema>;
+
+export interface UserView {
+  id: string;
+  name: string;
+  email: string;
+  role: Rol;
+  status: 'ACTIVE' | 'DISABLED';
+  lastSeenAt: string | null;
+  createdAt: string;
+  /** La fila de quien mira: no se puede desactivar ni cambiar el rol. */
+  esTuCuenta: boolean;
+}
+
+/** Token de API de solo lectura (Configuración → Accesos). */
+export const ApiTokenCrearSchema = z.object({
+  name: z.string().trim().min(1, 'Ponle un nombre al token').max(60),
+});
+export type ApiTokenCrearDto = z.infer<typeof ApiTokenCrearSchema>;
+
+export interface ApiTokenView {
+  id: string;
+  name: string;
+  /** Los primeros caracteres, para reconocerlo en la lista. */
+  prefix: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+}
+/** Lo que responde crearlo: la ÚNICA vez que el token viaja completo. */
+export interface ApiTokenCreated extends ApiTokenView {
+  token: string;
+}
+
+/** Filtros del registro de actividad. */
+export const ActividadQuerySchema = z.object({
+  cursor: z.string().min(1).optional(),
+  userId: z.string().min(1).optional(),
+  role: RoleSchema.optional(),
+  from: FECHA_OPCIONAL,
+  to: FECHA_OPCIONAL,
+});
+export type ActividadQueryDto = z.infer<typeof ActividadQuerySchema>;
+
+export interface ActividadView {
+  id: string;
+  createdAt: string;
+  userId: string | null;
+  /** Nombre y rol de ESE momento: no cambian si después cambia la cuenta. */
+  actorName: string;
+  actorRole: Rol;
+  action: Accion;
+  entityType: string | null;
+  entityId: string | null;
+}
+export interface ActividadPage {
+  items: ActividadView[];
+  nextCursor: string | null;
+}
 
 /** Un costo fijo mensual del negocio (alquiler, internet, luz base…). */
 export const FixedCostSchema = z.object({
