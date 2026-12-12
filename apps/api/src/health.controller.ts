@@ -1,4 +1,5 @@
 import { Controller, Get } from '@nestjs/common';
+import { Publica } from './permisos/decoradores';
 import { SHARED_VERSION } from '@calc3d/shared';
 
 /**
@@ -36,6 +37,7 @@ const COMMIT_ENVS = ['RAILWAY_GIT_COMMIT_SHA', 'RENDER_GIT_COMMIT'] as const;
  *
  * Regresión: `health.controller.spec.ts`.
  */
+@Publica()
 @Controller('health')
 export class HealthController {
   @Get()

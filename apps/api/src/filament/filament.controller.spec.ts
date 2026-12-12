@@ -1,8 +1,8 @@
 import 'reflect-metadata';
 import { BadRequestException, GoneException, RequestMethod } from '@nestjs/common';
-import { GUARDS_METADATA, METHOD_METADATA, PATH_METADATA, ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
+import { METHOD_METADATA, PATH_METADATA, ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
 import { MonthSchema } from '@calc3d/shared';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { PUBLICA_KEY } from '../permisos/decoradores';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { FilamentController } from './filament.controller';
 
@@ -25,8 +25,8 @@ describe('FilamentController', () => {
     expect(service.closeMonth).not.toHaveBeenCalled();
   });
 
-  it('todo el controller exige sesión (guard a nivel de clase)', () => {
-    expect(Reflect.getMetadata(GUARDS_METADATA, FilamentController)).toContain(JwtAuthGuard);
+  it('todo el controller exige sesión (no es público)', () => {
+    expect(Reflect.getMetadata(PUBLICA_KEY, FilamentController)).toBeUndefined();
   });
 
   /**

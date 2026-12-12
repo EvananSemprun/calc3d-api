@@ -9,10 +9,10 @@ import {
   type StoreImageUploadUrlDto,
   type StoreOrderRequestDto,
 } from '@calc3d/shared';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { ProxyThrottlerGuard } from '../auth/throttler-proxy.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
+import { Publica } from '../permisos/decoradores';
 import { StoreRequestsService } from './store-requests.service';
 
 /**
@@ -23,6 +23,7 @@ import { StoreRequestsService } from './store-requests.service';
  * pasar a cualquier cliente de verdad —incluso si se equivoca y reintenta— y
  * corta el llenado automático de la bandeja.
  */
+@Publica()
 @Controller('public/store')
 @UseGuards(ProxyThrottlerGuard)
 @Throttle({ default: { limit: 5, ttl: 60_000 } })
@@ -53,7 +54,6 @@ export class StoreRequestsPublicController {
 
 /** Bandeja en el panel. Todo acá exige sesión y va scopeado por organización. */
 @Controller('store/requests')
-@UseGuards(JwtAuthGuard)
 export class StoreRequestsController {
   constructor(private readonly service: StoreRequestsService) {}
 

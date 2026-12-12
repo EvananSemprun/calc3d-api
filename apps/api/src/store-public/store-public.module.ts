@@ -2,10 +2,11 @@ import { Controller, Get, Header, Module, Param, Query, UseGuards } from '@nestj
 import { Throttle } from '@nestjs/throttler';
 import { ProxyThrottlerGuard } from '../auth/throttler-proxy.guard';
 import { ExchangeRatesModule } from '../exchange-rates/exchange-rates.module';
+import { Publica } from '../permisos/decoradores';
 import { StorePublicService } from './store-public.service';
 
 /**
- * Catálogo público de la tienda. **Sin `JwtAuthGuard`**: es la única superficie
+ * Catálogo público de la tienda. **`@Publica()`**: es la única superficie
  * del proyecto que responde sin sesión, y la trata como tal —
  *
  * - solo LECTURA; no hay un solo endpoint de escritura acá;
@@ -13,6 +14,7 @@ import { StorePublicService } from './store-public.service';
  * - respuestas cacheables, para que el CDN absorba el grueso del tráfico;
  * - los campos salen de una lista blanca en el service, nunca de la fila cruda.
  */
+@Publica()
 @Controller('public/store')
 @UseGuards(ProxyThrottlerGuard)
 @Throttle({ default: { limit: 120, ttl: 60_000 } })

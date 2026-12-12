@@ -9,7 +9,6 @@ import {
   Param,
   Patch,
   Post,
-  UseGuards,
 } from '@nestjs/common';
 import {
   ClientSchema,
@@ -21,7 +20,6 @@ import {
   type ClientUpdateDto,
   type OrderLine,
 } from '@calc3d/shared';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { PrismaService } from '../prisma/prisma.service';
@@ -92,7 +90,6 @@ export class ClientsService {
 }
 
 @Controller('clients')
-@UseGuards(JwtAuthGuard)
 export class ClientsController {
   constructor(private readonly service: ClientsService) {}
 

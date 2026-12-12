@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Query } from '@nestjs/common';
 import {
   MaterialCorrectionSchema,
   MaterialStatusBatchSchema,
@@ -9,7 +9,6 @@ import {
   type MaterialStatusUpdateDto,
   type UnirFichaDto,
 } from '@calc3d/shared';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { MaterialsService } from './materials.service';
@@ -20,7 +19,6 @@ import { MaterialsService } from './materials.service';
  * fija el precio del rollo.
  */
 @Controller('materials')
-@UseGuards(JwtAuthGuard)
 export class MaterialsController {
   constructor(private readonly service: MaterialsService) {}
 

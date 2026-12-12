@@ -1,12 +1,10 @@
-import { Body, Controller, Delete, Get, Param, Post, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Put } from '@nestjs/common';
 import { ExchangeRateSetSchema, type ExchangeRateSetDto } from '@calc3d/shared';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { ExchangeRatesService } from './exchange-rates.service';
 
 @Controller('exchange-rates')
-@UseGuards(JwtAuthGuard)
 export class ExchangeRatesController {
   constructor(private readonly service: ExchangeRatesService) {}
 

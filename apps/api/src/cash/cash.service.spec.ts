@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
-import { GUARDS_METADATA, ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
+import { ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
 import {
   CASH_SIGN,
   CashAccountUpsertSchema,
@@ -14,7 +14,7 @@ import {
   OwnerMovementCreateSchema,
   SettingsUpdateSchema,
 } from '@calc3d/shared';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { PUBLICA_KEY } from '../permisos/decoradores';
 import { CashController } from './cash.module';
 import { CashService } from './cash.service';
 import { obligacionesDe } from './datos-de-caja';
@@ -1265,8 +1265,8 @@ describe('GET /cash/breakdown/:category — la categoría es un valor cerrado', 
     expect(arg.pipes.some((p) => p instanceof ZodValidationPipe)).toBe(true);
   });
 
-  it('el desglose exige sesión (guard a nivel de clase)', () => {
-    expect(Reflect.getMetadata(GUARDS_METADATA, CashController)).toContain(JwtAuthGuard);
+  it('el desglose exige sesión (no es público)', () => {
+    expect(Reflect.getMetadata(PUBLICA_KEY, CashController)).toBeUndefined();
   });
 });
 

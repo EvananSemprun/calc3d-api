@@ -6,11 +6,9 @@ import {
   Injectable,
   Module,
   Patch,
-  UseGuards,
 } from '@nestjs/common';
 import { UpdateMeSchema, type UpdateMeDto } from '@calc3d/shared';
 import * as bcrypt from 'bcryptjs';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { PrismaService } from '../prisma/prisma.service';
@@ -62,7 +60,6 @@ export class UsersService {
 }
 
 @Controller('users')
-@UseGuards(JwtAuthGuard)
 export class UsersController {
   constructor(private readonly service: UsersService) {}
 

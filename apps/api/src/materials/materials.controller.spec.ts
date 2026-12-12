@@ -1,8 +1,8 @@
 import 'reflect-metadata';
 import { BadRequestException, RequestMethod } from '@nestjs/common';
-import { GUARDS_METADATA, METHOD_METADATA, PATH_METADATA, ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
+import { METHOD_METADATA, PATH_METADATA, ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
 import { MaterialStatusUpdateDto } from '@calc3d/shared';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { PUBLICA_KEY } from '../permisos/decoradores';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { MaterialsController } from './materials.controller';
 
@@ -29,7 +29,7 @@ function pipeDe(metodo: 'setStatus' | 'update'): ZodValidationPipe<unknown> {
  */
 describe('MaterialsController', () => {
   it('todo el controller exige sesión', () => {
-    expect(Reflect.getMetadata(GUARDS_METADATA, MaterialsController)).toContain(JwtAuthGuard);
+    expect(Reflect.getMetadata(PUBLICA_KEY, MaterialsController)).toBeUndefined();
   });
 
   it('PATCH :id/status llega a setStatus con la organización del token', async () => {

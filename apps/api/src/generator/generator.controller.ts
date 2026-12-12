@@ -1,11 +1,9 @@
-import { Controller, HttpCode, Post, UseGuards } from '@nestjs/common';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { Controller, HttpCode, Post } from '@nestjs/common';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { GeneratorPassService } from './generator-pass.service';
 
 /** El pase para abrir el generador 3D desde el panel. Ver `GeneratorPassService`. */
 @Controller('generator')
-@UseGuards(JwtAuthGuard)
 export class GeneratorController {
   constructor(private readonly pases: GeneratorPassService) {}
 

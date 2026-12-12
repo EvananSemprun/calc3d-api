@@ -1,6 +1,5 @@
-import { Controller, Get, Module, Param, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, Module, Param, Res } from '@nestjs/common';
 import type { Response } from 'express';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { DocumentsModule } from '../documents/documents.module';
 import { QuoteNoteService } from '../documents/quote-note.service';
@@ -13,7 +12,6 @@ import { ExportService } from './export.service';
  * cotización, y si el cliente acepta, ese mismo registro sigue adelante.
  */
 @Controller('orders/:id')
-@UseGuards(JwtAuthGuard)
 export class OrderQuoteController {
   constructor(private readonly quoteNote: QuoteNoteService) {}
 
@@ -39,7 +37,6 @@ export class OrderQuoteController {
  * lleva costos, márgenes y mayoreo.
  */
 @Controller('store/products/:id')
-@UseGuards(JwtAuthGuard)
 export class ExportController {
   constructor(private readonly service: ExportService) {}
 

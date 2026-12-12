@@ -10,7 +10,6 @@ import {
   Patch,
   Put,
   Res,
-  UseGuards,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import {
@@ -22,7 +21,6 @@ import {
   type LogoUploadDto,
   type SettingsUpdateDto,
 } from '@calc3d/shared';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { PrismaService } from '../prisma/prisma.service';
@@ -136,7 +134,6 @@ export class SettingsService {
 }
 
 @Controller('settings')
-@UseGuards(JwtAuthGuard)
 export class SettingsController {
   constructor(private readonly service: SettingsService) {}
 

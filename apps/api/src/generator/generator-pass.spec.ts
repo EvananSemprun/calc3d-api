@@ -12,10 +12,9 @@
  *  3. viaja en el FRAGMENTO de la URL, que no llega a ningún servidor ni log.
  */
 import { ServiceUnavailableException } from '@nestjs/common';
-import { GUARDS_METADATA } from '@nestjs/common/constants';
 import type { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { PUBLICA_KEY } from '../permisos/decoradores';
 import { resolveJwtSecret } from '../auth/jwt-secret';
 import type { AuthUser } from '../common/auth-user';
 import { GeneratorController } from './generator.controller';
@@ -49,10 +48,8 @@ const servicioCon = (env: Record<string, string | undefined> = ENTORNO) =>
 const paseDe = (url: string) => new URLSearchParams(new URL(url).hash.slice(1)).get('pase') ?? '';
 
 describe('POST /generator/pass', () => {
-  it('exige sesión: el controller lleva JwtAuthGuard', () => {
-    const guards = Reflect.getMetadata(GUARDS_METADATA, GeneratorController) as unknown[];
-
-    expect(guards).toContain(JwtAuthGuard);
+  it('exige sesión: el controller no es público', () => {
+    expect(Reflect.getMetadata(PUBLICA_KEY, GeneratorController)).toBeUndefined();
   });
 
   it('el pase lleva el contrato que el generador verifica', async () => {

@@ -12,7 +12,6 @@ import {
   Post,
   Query,
   Res,
-  UseGuards,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import {
@@ -36,7 +35,6 @@ import {
   type RangoQueryDto,
 } from '@calc3d/shared';
 import { Prisma } from '@prisma/client';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { ExchangeRatesModule } from '../exchange-rates/exchange-rates.module';
@@ -406,7 +404,6 @@ function firmaDeLinea(l: OrderLineDto): string {
 }
 
 @Controller('orders')
-@UseGuards(JwtAuthGuard)
 export class OrdersController {
   constructor(
     private readonly service: OrdersService,

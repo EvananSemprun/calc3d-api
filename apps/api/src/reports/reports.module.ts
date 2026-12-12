@@ -1,4 +1,4 @@
-import { Controller, Get, Injectable, Module, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, Injectable, Module, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import ExcelJS from 'exceljs';
 import {
@@ -18,7 +18,6 @@ import {
   type FixedCost,
   type OrderLine,
 } from '@calc3d/shared';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { PrismaService } from '../prisma/prisma.service';
 import { FilamentModule } from '../filament/filament.module';
@@ -739,8 +738,6 @@ function letra(n: number): string {
   }
   return s;
 }
-
-@UseGuards(JwtAuthGuard)
 @Controller('reports')
 export class ReportsController {
   constructor(private service: ReportsService) {}

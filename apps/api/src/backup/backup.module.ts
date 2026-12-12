@@ -1,7 +1,6 @@
-import { Controller, Get, Injectable, Module, Param, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, Injectable, Module, Param, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { writeToString } from 'fast-csv';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -141,7 +140,6 @@ export class BackupService {
 }
 
 @Controller('backup')
-@UseGuards(JwtAuthGuard)
 export class BackupController {
   constructor(private readonly service: BackupService) {}
 

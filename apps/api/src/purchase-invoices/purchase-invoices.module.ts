@@ -11,7 +11,6 @@ import {
   Param,
   Post,
   Put,
-  UseGuards,
 } from '@nestjs/common';
 import {
   PurchaseInvoicePaymentSchema,
@@ -47,7 +46,6 @@ import {
   cargoPorUnidad,
   MENSAJE_ENVIO_CON_ALGO_RECIBIDO,
 } from '@calc3d/shared';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { exigirConfirmacionDeConciliacion } from '../common/conciliacion-guard';
@@ -1273,8 +1271,6 @@ export class PurchaseInvoicesService {
     return this.get(organizationId, id);
   }
 }
-
-@UseGuards(JwtAuthGuard)
 @Controller('purchase-invoices')
 export class PurchaseInvoicesController {
   constructor(private readonly service: PurchaseInvoicesService) {}

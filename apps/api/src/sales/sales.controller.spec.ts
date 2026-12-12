@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { BadRequestException } from '@nestjs/common';
-import { GUARDS_METADATA, ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
+import { PUBLICA_KEY } from '../permisos/decoradores';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { SalesController } from './sales.controller';
 
@@ -27,7 +27,7 @@ function pipeDe(metodo: 'create' | 'update'): ZodValidationPipe<unknown> {
  */
 describe('SalesController', () => {
   it('todo el controller exige sesión', () => {
-    expect(Reflect.getMetadata(GUARDS_METADATA, SalesController)).toContain(JwtAuthGuard);
+    expect(Reflect.getMetadata(PUBLICA_KEY, SalesController)).toBeUndefined();
   });
 
   it('crear una venta tipo ENCARGO es 400', () => {

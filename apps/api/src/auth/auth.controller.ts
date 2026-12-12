@@ -11,8 +11,8 @@ import {
   type ResetPasswordDto,
 } from '@calc3d/shared';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
+import { Publica } from '../permisos/decoradores';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
-import { JwtAuthGuard } from './jwt-auth.guard';
 import { ProxyThrottlerGuard } from './throttler-proxy.guard';
 import { AuthService } from './auth.service';
 
@@ -44,6 +44,7 @@ const TIGHT = { default: { limit: 5, ttl: 60_000 } };
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
 
+  @Publica()
   @Post('login')
   @Throttle(TIGHT)
   @UsePipes(new ZodValidationPipe(LoginSchema))
@@ -51,22 +52,26 @@ export class AuthController {
     return this.auth.login(dto);
   }
 
+  @Publica()
   @Post('refresh')
   refresh(@Body(new ZodValidationPipe(RefreshSchema)) dto: RefreshDto) {
     return this.auth.refresh(dto.refreshToken);
   }
 
+  @Publica()
   @Post('logout')
   logout(@Body(new ZodValidationPipe(RefreshSchema)) dto: RefreshDto) {
     return this.auth.logout(dto.refreshToken);
   }
 
+  @Publica()
   @Post('forgot-password')
   @Throttle(TIGHT)
   forgot(@Body(new ZodValidationPipe(ForgotPasswordSchema)) dto: ForgotPasswordDto) {
     return this.auth.forgotPassword(dto.email);
   }
 
+  @Publica()
   @Post('reset-password')
   @Throttle(TIGHT)
   reset(@Body(new ZodValidationPipe(ResetPasswordSchema)) dto: ResetPasswordDto) {
@@ -74,7 +79,6 @@ export class AuthController {
   }
 
   @Get('me')
-  @UseGuards(JwtAuthGuard)
   me(@CurrentUser() user: AuthUser) {
     return user;
   }

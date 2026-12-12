@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { BadRequestException, RequestMethod } from '@nestjs/common';
-import { GUARDS_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
+import { PUBLICA_KEY } from '../permisos/decoradores';
 import { baseFalsa, type BaseFalsa } from '../common/unir-fichas.fake';
 import { ComponentsController, ComponentsService } from './components.module';
 
@@ -298,7 +298,7 @@ describe('ComponentsService.unir', () => {
 
 describe('ComponentsController — unir', () => {
   it('exige sesión y las rutas usan la organización del token', async () => {
-    expect(Reflect.getMetadata(GUARDS_METADATA, ComponentsController)).toContain(JwtAuthGuard);
+    expect(Reflect.getMetadata(PUBLICA_KEY, ComponentsController)).toBeUndefined();
     const service = { unir: jest.fn().mockResolvedValue({}), vistaDeUnion: jest.fn().mockResolvedValue({}) };
     const c = new ComponentsController(service as never);
 

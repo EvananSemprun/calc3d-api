@@ -8,7 +8,6 @@ import {
   Post,
   Put,
   Query,
-  UseGuards,
 } from '@nestjs/common';
 import {
   CashAccountUpsertSchema,
@@ -30,14 +29,11 @@ import {
   type CounterpartyUpsertDto,
   type OwnerMovementCreateDto,
 } from '@calc3d/shared';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { CashAccountsService } from './cash-accounts.service';
 import { CashService } from './cash.service';
 import { CounterpartiesService } from './counterparties.service';
-
-@UseGuards(JwtAuthGuard)
 @Controller('cash')
 export class CashController {
   constructor(private service: CashService) {}
@@ -166,7 +162,6 @@ export class CashController {
  * que ir ANTES de cualquier `:id` o Nest la toma como un id. Tropiezo que este
  * repo ya tuvo con `GET /printers/recovery` y `GET /orders/payments`.
  */
-@UseGuards(JwtAuthGuard)
 @Controller('counterparties')
 export class CounterpartiesController {
   constructor(private service: CounterpartiesService) {}
@@ -213,7 +208,6 @@ export class CounterpartiesController {
  * ⚠️ Si alguna vez se agrega una ruta LITERAL (tipo `@Get('activas')`), tiene
  * que ir ANTES de cualquier `:id` o Nest la toma como un id.
  */
-@UseGuards(JwtAuthGuard)
 @Controller('cash-accounts')
 export class CashAccountsController {
   constructor(private service: CashAccountsService) {}

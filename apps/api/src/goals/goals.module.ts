@@ -9,7 +9,6 @@ import {
   Param,
   Put,
   Query,
-  UseGuards,
 } from '@nestjs/common';
 import {
   GoalSuggestionQuerySchema,
@@ -32,7 +31,6 @@ import {
   type HistoricMonth,
   type OrderLine,
 } from '@calc3d/shared';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { PrismaService } from '../prisma/prisma.service';
@@ -386,9 +384,6 @@ export class GoalsService {
     return months.find((m) => m.month === month) ?? null;
   }
 }
-
-
-@UseGuards(JwtAuthGuard)
 @Controller('goals')
 export class GoalsController {
   constructor(private service: GoalsService) {}

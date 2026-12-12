@@ -1,5 +1,4 @@
-import { Controller, Injectable, Module, Post, UseGuards } from '@nestjs/common';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { Controller, Injectable, Module, Post } from '@nestjs/common';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -62,7 +61,6 @@ export class OnboardingService {
 }
 
 @Controller('onboarding')
-@UseGuards(JwtAuthGuard)
 export class OnboardingController {
   constructor(private readonly service: OnboardingService) {}
 

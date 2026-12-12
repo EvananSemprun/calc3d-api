@@ -11,7 +11,6 @@ import {
   Patch,
   Post,
   Query,
-  UseGuards,
 } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import {
@@ -26,7 +25,6 @@ import {
 import { costeoUsaFicha, rechazoDeBorrado, tieneHistorial } from '../common/borrar-ficha';
 import { exigirAfectadas, exigirAmbasPropias, exigirFichasDistintas, renombrarEnCosteo } from '../common/unir-fichas';
 import { ultimaCompraDeInsumo } from '../common/ultima-compra-de-insumo';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { PrismaService } from '../prisma/prisma.service';
@@ -197,7 +195,6 @@ export class ComponentsService {
 }
 
 @Controller('components')
-@UseGuards(JwtAuthGuard)
 export class ComponentsController {
   constructor(private readonly service: ComponentsService) {}
 

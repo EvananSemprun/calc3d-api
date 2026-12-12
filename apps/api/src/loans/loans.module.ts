@@ -11,7 +11,6 @@ import {
   Param,
   Patch,
   Post,
-  UseGuards,
 } from '@nestjs/common';
 import {
   D,
@@ -30,7 +29,6 @@ import {
   type LoanPaymentCreateDto,
   type LoanUpdateDto,
 } from '@calc3d/shared';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { exigirConfirmacionDeConciliacion } from '../common/conciliacion-guard';
@@ -401,8 +399,6 @@ export class LoansService {
     return dto.counterpartyId ? this.acreedor(organizationId, dto.counterpartyId) : null;
   }
 }
-
-@UseGuards(JwtAuthGuard)
 @Controller('loans')
 export class LoansController {
   constructor(private service: LoansService) {}

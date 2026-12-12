@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import {
   ConfirmoConciliacionQuerySchema,
   ExpenseCreateSchema,
@@ -11,14 +11,12 @@ import {
   type ExpenseWithDefinitionDto,
   type RangoQueryDto,
 } from '@calc3d/shared';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { ExpensesService } from './expenses.service';
 import { ResultadoDeOperacionService } from './resultado-de-operacion.service';
 
 @Controller('expenses')
-@UseGuards(JwtAuthGuard)
 export class ExpensesController {
   constructor(
     private readonly service: ExpensesService,

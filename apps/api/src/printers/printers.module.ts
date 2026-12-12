@@ -11,7 +11,6 @@ import {
   Post,
   Put,
   Query,
-  UseGuards,
 } from '@nestjs/common';
 import {
   MonthSchema,
@@ -31,7 +30,6 @@ import {
   type PrinterDto,
   type PrinterReadingUpsertDto,
 } from '@calc3d/shared';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { ConsumoService } from '../filament/consumo.service';
@@ -347,7 +345,6 @@ export class PrintersService {
 }
 
 @Controller('printers')
-@UseGuards(JwtAuthGuard)
 export class PrintersController {
   constructor(private readonly service: PrintersService) {}
 

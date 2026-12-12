@@ -7,7 +7,6 @@ import {
   Param,
   Patch,
   Post,
-  UseGuards,
 } from '@nestjs/common';
 import {
   StoreBannerCreateSchema,
@@ -33,7 +32,6 @@ import {
   type StoreProductUpdateDto,
   type StoreReorderDto,
 } from '@calc3d/shared';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { RecostService } from './recost.service';
@@ -46,7 +44,6 @@ import { StoreService } from './store.service';
  * la tienda pública vive aparte, en `StorePublicModule`, y solo lee.
  */
 @Controller('store')
-@UseGuards(JwtAuthGuard)
 export class StoreController {
   constructor(
     private readonly service: StoreService,

@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { HealthController } from './health.controller';
 import { PrismaModule } from './prisma/prisma.module';
 import { AuthModule } from './auth/auth.module';
+import { PermisosModule } from './permisos/permisos.module';
 import { UsersModule } from './users/users.module';
 import { SettingsModule } from './settings/settings.module';
 import { ExchangeRatesModule } from './exchange-rates/exchange-rates.module';
@@ -36,6 +37,8 @@ import { GeneratorModule } from './generator/generator.module';
     ConfigModule.forRoot({ isGlobal: true }),
     PrismaModule,
     AuthModule,
+    // Los guards globales: quién eres y qué puedes hacer.
+    PermisosModule,
     UsersModule,
     SettingsModule,
     ExchangeRatesModule,

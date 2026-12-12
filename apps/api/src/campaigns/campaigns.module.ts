@@ -10,7 +10,6 @@ import {
   Patch,
   Post,
   Res,
-  UseGuards,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import {
@@ -32,7 +31,6 @@ import {
 import { Prisma } from '@prisma/client';
 import PDFDocument from 'pdfkit';
 import { writeToString } from 'fast-csv';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { PrismaService } from '../prisma/prisma.service';
@@ -577,7 +575,6 @@ function serialize(c: {
 }
 
 @Controller('campaigns')
-@UseGuards(JwtAuthGuard)
 export class CampaignsController {
   constructor(private readonly service: CampaignsService) {}
 

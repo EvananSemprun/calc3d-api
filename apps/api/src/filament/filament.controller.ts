@@ -8,7 +8,6 @@ import {
   Post,
   Put,
   Query,
-  UseGuards,
 } from '@nestjs/common';
 import {
   MonthSchema,
@@ -19,7 +18,6 @@ import {
   type StockMonthCloseDto,
   type StockMonthReopenDto,
 } from '@calc3d/shared';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { ConsumoService } from './consumo.service';
@@ -30,7 +28,6 @@ import { FilamentService } from './filament.service';
  * `month` siempre viaja como `AAAA-MM`. El conteo se escribe SOLO cerrando el mes.
  */
 @Controller('filament')
-@UseGuards(JwtAuthGuard)
 export class FilamentController {
   constructor(
     private readonly service: FilamentService,

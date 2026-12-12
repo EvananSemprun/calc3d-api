@@ -5,6 +5,7 @@ import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailService } from '../mail/mail.module';
 import { TokenService } from './token.service';
+import { exigirCuentaActiva } from './cuenta-activa';
 
 const RESET_TTL_MS = 60 * 60 * 1000; // 1 hora
 
@@ -29,6 +30,7 @@ export class AuthService {
     if (!membership) {
       throw new UnauthorizedException('El usuario no pertenece a ninguna organización');
     }
+    exigirCuentaActiva(membership);
     return this.buildTokens(user.id, user.email, membership.organizationId, membership.role);
   }
 
@@ -41,6 +43,7 @@ export class AuthService {
     });
     const membership = user?.memberships[0];
     if (!user || !membership) throw new UnauthorizedException('Sesión inválida');
+    exigirCuentaActiva(membership);
     const accessToken = await this.signAccess(user.id, user.email, membership.organizationId, membership.role);
     return {
       accessToken,
