@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { PrismaService } from '../prisma/prisma.service';
+import type { Rol } from '@calc3d/shared';
 import type { AuthUser } from '../common/auth-user';
 import { resolveJwtSecret } from './jwt-secret';
 
@@ -10,7 +11,7 @@ interface JwtPayload {
   sub: string; // userId
   email: string;
   organizationId: string;
-  role: 'OWNER' | 'COLLABORATOR';
+  role: Rol;
 }
 
 @Injectable()
@@ -47,6 +48,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       name: membership.user.name,
       organizationId: payload.organizationId,
       role: membership.role,
+      actorType: 'USER',
     };
   }
 }

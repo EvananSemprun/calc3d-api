@@ -11,9 +11,16 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+// Qué puede hacer cada uno vive en `packages/shared/src/permisos.ts`.
 enum Role {
-  OWNER
-  COLLABORATOR
+  OWNER // Dueño
+  OPERATOR // Operador
+  READER // Lector
+}
+
+enum MembershipStatus {
+  ACTIVE
+  DISABLED
 }
 
 // Tipo de contacto en el directorio/CRM (Fase 5). CLIENT es el default para no
@@ -136,6 +143,8 @@ model Organization {
   reconciliations  CashReconciliation[]
   debtApplications DebtApplication[]
   purchaseInvoices PurchaseInvoice[]
+  apiTokens        ApiToken[]
+  activityLogs     ActivityLog[]
 }
 
 model User {
@@ -149,6 +158,8 @@ model User {
   authTokens    AuthToken[]
 
   confirmedReconciliations CashReconciliation[]
+  apiTokens                ApiToken[]
+  activityLogs             ActivityLog[]
 }
 
 // Propósito de un token de un solo uso enviado por correo.
@@ -190,16 +201,62 @@ model AuthToken {
 }
 
 model Membership {
-  id             String       @id @default(cuid())
-  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id             String           @id @default(cuid())
+  user           User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   userId         String
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   organizationId String
-  role           Role         @default(OWNER)
-  createdAt      DateTime     @default(now())
+  // Sin default a propósito: una membresía nueva no nace Dueña por descuido.
+  role           Role
+  status         MembershipStatus @default(ACTIVE)
+  disabledAt     DateTime?
+  // Se escribe como mucho cada 5 minutos, no en cada request.
+  lastSeenAt     DateTime?
+  createdAt      DateTime         @default(now())
 
   @@unique([userId, organizationId])
   @@index([organizationId])
+}
+
+/// Token de API de SOLO LECTURA. El token se muestra una vez al crearlo; acá
+/// vive solo su SHA-256.
+model ApiToken {
+  id             String       @id @default(cuid())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organizationId String
+  name           String
+  tokenHash      String       @unique
+  // Los primeros caracteres, para reconocerlo en la lista.
+  prefix         String
+  createdBy      User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdById    String?
+  createdAt      DateTime     @default(now())
+  lastUsedAt     DateTime?
+  revokedAt      DateTime?
+
+  @@index([organizationId])
+}
+
+/// Quién hizo cada cambio. Solo escrituras que salieron bien. `actorName` y
+/// `actorRole` quedan congelados: la historia no cambia si cambia la cuenta.
+model ActivityLog {
+  id             String       @id @default(cuid())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organizationId String
+  user           User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+  userId         String?
+  actorName      String
+  actorRole      Role
+  // Clave de ACCIONES en shared, p. ej. "orders.delete".
+  action         String
+  method         String
+  path           String
+  entityType     String?
+  entityId       String?
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, userId, createdAt])
 }
 
 // Configuración global del usuario/negocio. Valores por defecto sensatos.
@@ -261,7 +318,7 @@ model Settings {
 
   // Piso de margen (markup, fracción) bajo el cual un producto del catálogo
   // dispara alerta de rentabilidad al recostear con precios/tasa de hoy.
-  productAlertMinMarginPct Float @default(0.15)
+  productAlertMinMarginPct     Float @default(0.15)
   /// Fase 2 del conteo rápido (2026-12-01): fracción de un rollo que se estima para un
   /// rollo abierto que nadie pesó, por casilla. Se congela en gramos al cerrar el mes.
   filamentoEstimadoEnUso       Float @default(0.5)

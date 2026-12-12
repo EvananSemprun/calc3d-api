@@ -1,6 +1,6 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import type { LoginDto } from '@calc3d/shared';
+import type { LoginDto, Rol } from '@calc3d/shared';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailService } from '../mail/mail.module';
@@ -82,7 +82,7 @@ export class AuthService {
     return { ok: true };
   }
 
-  private signAccess(userId: string, email: string, organizationId: string, role: 'OWNER' | 'COLLABORATOR') {
+  private signAccess(userId: string, email: string, organizationId: string, role: Rol) {
     return this.jwt.signAsync({ sub: userId, email, organizationId, role });
   }
 
@@ -90,7 +90,7 @@ export class AuthService {
     userId: string,
     email: string,
     organizationId: string,
-    role: 'OWNER' | 'COLLABORATOR',
+    role: Rol,
   ) {
     const accessToken = await this.signAccess(userId, email, organizationId, role);
     const { token: refreshToken } = await this.tokens.issueRefresh(userId);

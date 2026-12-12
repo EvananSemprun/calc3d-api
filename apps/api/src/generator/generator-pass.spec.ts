@@ -39,7 +39,7 @@ const usuario: AuthUser = {
   email: 'dueno@example.com',
   name: 'Dueño',
   organizationId: 'org-1',
-  role: 'OWNER',
+  role: 'OWNER', actorType: 'USER',
 };
 
 const jwt = new JwtService({});
