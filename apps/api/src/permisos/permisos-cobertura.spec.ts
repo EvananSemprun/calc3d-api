@@ -69,7 +69,6 @@ describe('Toda escritura tiene dueño', () => {
       'store.product.pricePublished',
       'activity.view',
       'users.manage',
-      'tokens.manage',
     ];
     const usadas = new Set([...ESCRIBEN.map(accionDe), ...porOtraPuerta]);
     expect(ACCIONES.filter((a) => !usadas.has(a))).toEqual([]);
