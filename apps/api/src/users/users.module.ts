@@ -3,16 +3,31 @@ import {
   ConflictException,
   Controller,
   Get,
+  HttpCode,
+  HttpStatus,
   Injectable,
   Module,
+  Param,
   Patch,
+  Post,
 } from '@nestjs/common';
-import { UpdateMeSchema, type UpdateMeDto } from '@calc3d/shared';
+import {
+  UpdateMeSchema,
+  UserCreateSchema,
+  UserPasswordSchema,
+  UserRoleUpdateSchema,
+  type UpdateMeDto,
+  type UserCreateDto,
+  type UserPasswordDto,
+  type UserRoleUpdateDto,
+} from '@calc3d/shared';
 import * as bcrypt from 'bcryptjs';
-import { Permiso, SinToken } from '../permisos/decoradores';
+import { Entidad, Permiso, SinToken, SoloDueno } from '../permisos/decoradores';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
+import { AuthModule } from '../auth/auth.module';
 import { PrismaService } from '../prisma/prisma.service';
+import { UsuariosService } from './usuarios.service';
 
 @Injectable()
 export class UsersService {
@@ -77,8 +92,62 @@ export class UsersController {
   }
 }
 
+@Entidad('user')
+@SoloDueno()
+@Controller('users')
+export class UsuariosController {
+  constructor(private readonly service: UsuariosService) {}
+
+  @Get()
+  listar(@CurrentUser() actor: AuthUser) {
+    return this.service.listar(actor);
+  }
+
+  @Permiso('users.manage')
+  @Post()
+  crear(@CurrentUser() actor: AuthUser, @Body(new ZodValidationPipe(UserCreateSchema)) dto: UserCreateDto) {
+    return this.service.crear(actor, dto);
+  }
+
+  @Permiso('users.manage')
+  @Patch(':id/role')
+  cambiarRol(
+    @CurrentUser() actor: AuthUser,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(UserRoleUpdateSchema)) dto: UserRoleUpdateDto,
+  ) {
+    return this.service.cambiarRol(actor, id, dto.role);
+  }
+
+  @Permiso('users.manage')
+  @Post(':id/disable')
+  @HttpCode(HttpStatus.OK)
+  desactivar(@CurrentUser() actor: AuthUser, @Param('id') id: string) {
+    return this.service.desactivar(actor, id);
+  }
+
+  @Permiso('users.manage')
+  @Post(':id/enable')
+  @HttpCode(HttpStatus.OK)
+  reactivar(@CurrentUser() actor: AuthUser, @Param('id') id: string) {
+    return this.service.reactivar(actor, id);
+  }
+
+  @Permiso('users.manage')
+  @Post(':id/password')
+  @HttpCode(HttpStatus.OK)
+  ponerPassword(
+    @CurrentUser() actor: AuthUser,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(UserPasswordSchema)) dto: UserPasswordDto,
+  ) {
+    return this.service.ponerPassword(actor, id, dto.password);
+  }
+}
+
 @Module({
-  controllers: [UsersController],
-  providers: [UsersService],
+  imports: [AuthModule],
+  controllers: [UsersController, UsuariosController],
+  providers: [UsersService, UsuariosService],
 })
 export class UsersModule {}

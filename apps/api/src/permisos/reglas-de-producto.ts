@@ -11,7 +11,7 @@ export interface ProductoParaPrecio {
   minQty: number;
   priceTiers: unknown;
   input: unknown;
-  optionGroups: { options: { id: string; priceDeltaUsd: Monto }[] }[];
+  optionGroups: { id: string; required: boolean; options: { id: string; priceDeltaUsd: Monto }[] }[];
 }
 
 const num = (v: Monto | null | undefined) => (v == null ? null : Number(v));
@@ -26,21 +26,25 @@ const preciosPorTramo = (tiers: StorePriceTier[], lista: number) =>
     .map((t) => [t.minQty, precioConTramos(lista, t.minQty, [t], 0)])
     .sort((a, b) => a[0] - b[0]);
 
-/** Solo las opciones con recargo, por id. Una nueva (sin id conocido) siempre es distinta. */
-function recargosCambiados(
-  actual: ProductoParaPrecio,
-  grupos: NonNullable<StoreProductUpdateDto['optionGroups']>,
-): boolean {
-  const guardados = new Map(
-    actual.optionGroups.flatMap((g) => g.options).map((o) => [o.id, Number(o.priceDeltaUsd)]),
-  );
-  for (const o of grupos.flatMap((g) => g.options)) {
-    if ((o.priceDeltaUsd ?? 0) !== ((o.id && guardados.get(o.id)) || 0)) return true;
-    if (o.id) guardados.delete(o.id);
-  }
-  // Lo que queda se va a borrar.
-  return [...guardados.values()].some((recargo) => recargo !== 0);
-}
+/**
+ * Lo que las opciones SUMAN al precio: cada recargo, en qué grupo está (dos grupos
+ * se suman, dos opciones del mismo grupo no) y si elegir es obligatorio. Las
+ * opciones sin recargo no aparecen: agregarlas o quitarlas es editar la ficha.
+ */
+const recargos = (
+  grupos: {
+    id?: string;
+    required?: boolean;
+    options: { id?: string; priceDeltaUsd?: Monto }[];
+  }[],
+) =>
+  grupos
+    .flatMap((g) =>
+      g.options
+        .filter((o) => Number(o.priceDeltaUsd ?? 0) !== 0)
+        .map((o) => `${g.id}|${g.required === true}|${o.id}|${Number(o.priceDeltaUsd)}`),
+    )
+    .sort();
 
 /**
  * Qué campos de precio CAMBIAN DE VALOR. ⚠️ Por valor y no por presencia: el
@@ -70,7 +74,7 @@ export function camposDePrecioCambiados(
   if (dto.input !== undefined && !isDeepStrictEqual(dto.input ?? null, actual.input ?? null)) {
     cambios.push('input');
   }
-  if (dto.optionGroups !== undefined && recargosCambiados(actual, dto.optionGroups)) {
+  if (dto.optionGroups !== undefined && !isDeepStrictEqual(recargos(dto.optionGroups), recargos(actual.optionGroups))) {
     cambios.push('optionGroups');
   }
   return cambios;

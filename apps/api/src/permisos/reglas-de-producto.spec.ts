@@ -14,6 +14,8 @@ const publicado = {
   input: { b: 2, a: 1 },
   optionGroups: [
     {
+      id: 'g1',
+      required: true,
       options: [
         { id: 'chico', priceDeltaUsd: decimal(0) },
         { id: 'grande', priceDeltaUsd: decimal(1.5) },
@@ -68,6 +70,13 @@ describe('Reglas de un producto por rol', () => {
     ['el recargo de una opción', { optionGroups: grupo([CHICO, { ...GRANDE, priceDeltaUsd: 0 }]) }],
     ['una opción nueva con recargo', { optionGroups: grupo([CHICO, GRANDE, { value: 'Gigante', priceDeltaUsd: 2 }]) }],
     ['un id inventado con recargo', { optionGroups: grupo([CHICO, GRANDE, { id: 'x', value: 'Y', priceDeltaUsd: 2 }]) }],
+    // Aparte, los dos recargos se sumarían en vez de elegirse uno.
+    [
+      'mover una opción con recargo a otro grupo',
+      { optionGroups: [...grupo([CHICO]), { ...grupo([GRANDE])[0], id: undefined, name: 'Otro' }] },
+    ],
+    // Se podría pedir sin elegir, o sea sin pagar el recargo.
+    ['volver opcional un grupo con recargos', { optionGroups: [{ ...grupo([CHICO, GRANDE])[0], required: false }] }],
     ['borrar una opción con recargo', { optionGroups: grupo([CHICO]) }],
   ])('en un publicado, el Operador no cambia: %s', (_que, dto) => {
     expect(operador(dto)).toThrow(PRECIO);
