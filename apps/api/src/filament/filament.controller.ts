@@ -18,6 +18,7 @@ import {
   type StockMonthCloseDto,
   type StockMonthReopenDto,
 } from '@calc3d/shared';
+import { Permiso } from '../permisos/decoradores';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { ConsumoService } from './consumo.service';
@@ -100,6 +101,7 @@ export class FilamentController {
     return this.service.summary(user.organizationId, month);
   }
 
+  @Permiso('filament.manage')
   @Post('stock/close')
   @HttpCode(HttpStatus.OK)
   close(
@@ -109,6 +111,7 @@ export class FilamentController {
     return this.service.closeMonth(user.organizationId, dto);
   }
 
+  @Permiso('filament.manage')
   @Post('stock/reopen')
   @HttpCode(HttpStatus.OK)
   reopen(
@@ -122,6 +125,7 @@ export class FilamentController {
    * Ya no guarda (cierre mensual, 2026-09-13). La ruta queda para que un panel
    * viejo, durante el despliegue, reciba un mensaje claro en vez de un 404.
    */
+  @Permiso('filament.manage')
   @Put('stock')
   saveCount(): never {
     throw new GoneException('El conteo se guarda cerrando el mes.');

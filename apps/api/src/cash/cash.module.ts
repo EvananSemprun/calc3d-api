@@ -29,6 +29,7 @@ import {
   type CounterpartyUpsertDto,
   type OwnerMovementCreateDto,
 } from '@calc3d/shared';
+import { Permiso } from '../permisos/decoradores';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { CashAccountsService } from './cash-accounts.service';
@@ -89,6 +90,7 @@ export class CashController {
     return this.service.breakdown(user.organizationId, category);
   }
 
+  @Permiso('cash.manage')
   @Post('movements')
   addMovement(
     @CurrentUser() user: AuthUser,
@@ -97,6 +99,7 @@ export class CashController {
     return this.service.addMovement(user.organizationId, dto);
   }
 
+  @Permiso('cash.manage')
   @Delete('movements/:id')
   removeMovement(
     @CurrentUser() user: AuthUser,
@@ -106,6 +109,7 @@ export class CashController {
     return this.service.removeMovement(user.organizationId, id, q.confirmoConciliacion);
   }
 
+  @Permiso('cash.manage')
   @Put('reconciliations')
   saveReconciliation(
     @CurrentUser() user: AuthUser,
@@ -138,6 +142,7 @@ export class CashController {
     return this.service.shortfallPlan(user.organizationId, id, query);
   }
 
+  @Permiso('cash.manage')
   @Post('reconciliations/:id/confirm')
   confirm(
     @CurrentUser() user: AuthUser,
@@ -147,6 +152,7 @@ export class CashController {
     return this.service.confirm(user.organizationId, id, dto, user.userId);
   }
 
+  @Permiso('cash.manage')
   @Post('reconciliations/:id/void')
   voidReconciliation(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.voidReconciliation(user.organizationId, id);
@@ -171,6 +177,7 @@ export class CounterpartiesController {
     return this.service.list(user.organizationId);
   }
 
+  @Permiso('cash.manage')
   @Post()
   create(
     @CurrentUser() user: AuthUser,
@@ -179,6 +186,7 @@ export class CounterpartiesController {
     return this.service.create(user.organizationId, dto);
   }
 
+  @Permiso('cash.manage')
   @Put(':id')
   update(
     @CurrentUser() user: AuthUser,
@@ -188,11 +196,13 @@ export class CounterpartiesController {
     return this.service.update(user.organizationId, id, dto);
   }
 
+  @Permiso('cash.manage')
   @Post(':id/default')
   setDefault(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.setDefault(user.organizationId, id);
   }
 
+  @Permiso('cash.manage')
   @Delete(':id')
   remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.remove(user.organizationId, id);
@@ -217,6 +227,7 @@ export class CashAccountsController {
     return this.service.list(user.organizationId);
   }
 
+  @Permiso('cash.manage')
   @Post()
   create(
     @CurrentUser() user: AuthUser,
@@ -225,6 +236,7 @@ export class CashAccountsController {
     return this.service.create(user.organizationId, dto);
   }
 
+  @Permiso('cash.manage')
   @Put(':id')
   update(
     @CurrentUser() user: AuthUser,
@@ -234,11 +246,13 @@ export class CashAccountsController {
     return this.service.update(user.organizationId, id, dto);
   }
 
+  @Permiso('cash.manage')
   @Post(':id/default')
   setDefault(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.setDefault(user.organizationId, id);
   }
 
+  @Permiso('cash.manage')
   @Delete(':id')
   remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.remove(user.organizationId, id);

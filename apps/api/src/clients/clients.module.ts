@@ -20,6 +20,7 @@ import {
   type ClientUpdateDto,
   type OrderLine,
 } from '@calc3d/shared';
+import { Permiso } from '../permisos/decoradores';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { PrismaService } from '../prisma/prisma.service';
@@ -103,6 +104,7 @@ export class ClientsController {
     return this.service.get(user.organizationId, id);
   }
 
+  @Permiso('clients.create')
   @Post()
   create(@CurrentUser() user: AuthUser, @Body(new ZodValidationPipe(ClientSchema)) dto: ClientDto) {
     return this.service.create(user.organizationId, dto);
@@ -110,6 +112,7 @@ export class ClientsController {
 
   // PATCH parcial: permite fijar solo las coordenadas (click en el mapa) sin
   // reenviar el contacto completo.
+  @Permiso('clients.update')
   @Patch(':id')
   update(
     @CurrentUser() user: AuthUser,
@@ -119,6 +122,7 @@ export class ClientsController {
     return this.service.update(user.organizationId, id, dto);
   }
 
+  @Permiso('clients.delete')
   @Delete(':id')
   remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.remove(user.organizationId, id);

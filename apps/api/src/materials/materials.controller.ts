@@ -9,6 +9,7 @@ import {
   type MaterialStatusUpdateDto,
   type UnirFichaDto,
 } from '@calc3d/shared';
+import { Permiso } from '../permisos/decoradores';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { MaterialsService } from './materials.service';
@@ -34,6 +35,7 @@ export class MaterialsController {
    * gramos reescriben el costo por gramo de todas las compras pasadas, y el
    * precio sale SIEMPRE de la última compra.
    */
+  @Permiso('catalogs.manage')
   @Patch(':id')
   update(
     @CurrentUser() user: AuthUser,
@@ -44,6 +46,7 @@ export class MaterialsController {
   }
 
   /** Descontinuar o reactivar. Aparte del PATCH de la ficha: corregirla no cambia el estado. */
+  @Permiso('catalogs.manage')
   @Patch(':id/status')
   setStatus(
     @CurrentUser() user: AuthUser,
@@ -57,6 +60,7 @@ export class MaterialsController {
    * Cambiar el estado de varias fichas (descontinuar toda una marca). PATCH (no hay rutas POST: ver el test «no hay alta suelta») y ruta de
    * dos segmentos que no encajan con `:id` ni con `:id/status`.
    */
+  @Permiso('catalogs.manage')
   @Patch('status/batch')
   setStatusBatch(
     @CurrentUser() user: AuthUser,
@@ -79,6 +83,7 @@ export class MaterialsController {
    * mismo que el lote: es una acción sobre fichas que ya existen, no un alta
    * (ver el test «no hay alta suelta»).
    */
+  @Permiso('catalogs.manage')
   @Patch(':id/unir')
   unir(
     @CurrentUser() user: AuthUser,
@@ -88,6 +93,7 @@ export class MaterialsController {
     return this.service.unir(user.organizationId, id, dto);
   }
 
+  @Permiso('catalogs.manage')
   @Delete(':id')
   remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.remove(user.organizationId, id);

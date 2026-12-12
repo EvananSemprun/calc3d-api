@@ -31,6 +31,7 @@ import {
   type HistoricMonth,
   type OrderLine,
 } from '@calc3d/shared';
+import { Permiso } from '../permisos/decoradores';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { PrismaService } from '../prisma/prisma.service';
@@ -431,6 +432,7 @@ export class GoalsController {
     return this.service.list(user.organizationId);
   }
 
+  @Permiso('goals.manage')
   @Put()
   upsert(
     @CurrentUser() user: AuthUser,
@@ -439,6 +441,7 @@ export class GoalsController {
     return this.service.upsert(user.organizationId, dto);
   }
 
+  @Permiso('goals.manage')
   @Delete(':id')
   remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.remove(user.organizationId, id);

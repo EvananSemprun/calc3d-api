@@ -11,7 +11,7 @@ import {
   type ResetPasswordDto,
 } from '@calc3d/shared';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
-import { Publica } from '../permisos/decoradores';
+import { Publica, SinToken } from '../permisos/decoradores';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ProxyThrottlerGuard } from './throttler-proxy.guard';
 import { AuthService } from './auth.service';
@@ -78,6 +78,7 @@ export class AuthController {
     return this.auth.resetPassword(dto.token, dto.password);
   }
 
+  @SinToken()
   @Get('me')
   me(@CurrentUser() user: AuthUser) {
     return user;

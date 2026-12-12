@@ -11,6 +11,7 @@ import {
   type ExpenseWithDefinitionDto,
   type RangoQueryDto,
 } from '@calc3d/shared';
+import { Permiso } from '../permisos/decoradores';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { ExpensesService } from './expenses.service';
@@ -49,6 +50,7 @@ export class ExpensesController {
     return this.resultadoDeOperacion.resultado(user.organizationId, q.from ?? undefined, q.to ?? undefined);
   }
 
+  @Permiso('expenses.manage')
   @Post()
   create(
     @CurrentUser() user: AuthUser,
@@ -57,6 +59,7 @@ export class ExpensesController {
     return this.service.create(user.organizationId, dto);
   }
 
+  @Permiso('expenses.manage')
   @Post('with-definition')
   createWithDefinition(
     @CurrentUser() user: AuthUser,
@@ -65,6 +68,7 @@ export class ExpensesController {
     return this.service.createWithDefinition(user.organizationId, dto);
   }
 
+  @Permiso('expenses.manage')
   @Patch(':id')
   update(
     @CurrentUser() user: AuthUser,
@@ -74,6 +78,7 @@ export class ExpensesController {
     return this.service.update(user.organizationId, id, dto);
   }
 
+  @Permiso('expenses.manage')
   @Delete(':id')
   remove(
     @CurrentUser() user: AuthUser,

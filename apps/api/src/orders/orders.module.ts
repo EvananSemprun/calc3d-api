@@ -35,6 +35,7 @@ import {
   type RangoQueryDto,
 } from '@calc3d/shared';
 import { Prisma } from '@prisma/client';
+import { Permiso } from '../permisos/decoradores';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { ExchangeRatesModule } from '../exchange-rates/exchange-rates.module';
@@ -438,6 +439,7 @@ export class OrdersController {
     return this.service.get(user.organizationId, id);
   }
 
+  @Permiso('orders.create')
   @Post()
   create(
     @CurrentUser() user: AuthUser,
@@ -446,6 +448,7 @@ export class OrdersController {
     return this.service.create(user.organizationId, dto);
   }
 
+  @Permiso('orders.update')
   @Patch(':id')
   update(
     @CurrentUser() user: AuthUser,
@@ -455,11 +458,13 @@ export class OrdersController {
     return this.service.update(user.organizationId, id, dto);
   }
 
+  @Permiso('orders.delete')
   @Delete(':id')
   remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.remove(user.organizationId, id);
   }
 
+  @Permiso('orders.payment.create')
   @Post(':id/payments')
   addPayment(
     @CurrentUser() user: AuthUser,
@@ -469,6 +474,7 @@ export class OrdersController {
     return this.service.addPayment(user.organizationId, id, dto);
   }
 
+  @Permiso('orders.payment.delete')
   @Delete(':id/payments/:paymentId')
   removePayment(
     @CurrentUser() user: AuthUser,
@@ -481,6 +487,7 @@ export class OrdersController {
 
   // Cerrar el pedido en bolívares (congela la tasa final). Lo dispara el front al
   // emitir la nota de entrega, con confirmación del usuario.
+  @Permiso('orders.settle')
   @Post(':id/settle')
   settle(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.settle(user.organizationId, id);

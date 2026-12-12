@@ -30,6 +30,7 @@ import {
   type PrinterDto,
   type PrinterReadingUpsertDto,
 } from '@calc3d/shared';
+import { Permiso } from '../permisos/decoradores';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { ConsumoService } from '../filament/consumo.service';
@@ -382,6 +383,7 @@ export class PrintersController {
     return this.service.readings(user.organizationId, month);
   }
 
+  @Permiso('production.manage')
   @Put('readings')
   saveReading(
     @CurrentUser() user: AuthUser,
@@ -390,11 +392,13 @@ export class PrintersController {
     return this.service.saveReading(user.organizationId, dto);
   }
 
+  @Permiso('production.manage')
   @Post()
   create(@CurrentUser() user: AuthUser, @Body(new ZodValidationPipe(PrinterSchema)) dto: PrinterDto) {
     return this.service.create(user.organizationId, dto);
   }
 
+  @Permiso('production.manage')
   @Patch(':id')
   update(
     @CurrentUser() user: AuthUser,
@@ -404,6 +408,7 @@ export class PrintersController {
     return this.service.update(user.organizationId, id, dto);
   }
 
+  @Permiso('production.manage')
   @Delete(':id')
   remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.remove(user.organizationId, id);

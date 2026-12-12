@@ -32,6 +32,7 @@ import {
   type StoreProductUpdateDto,
   type StoreReorderDto,
 } from '@calc3d/shared';
+import { Permiso } from '../permisos/decoradores';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { RecostService } from './recost.service';
@@ -63,6 +64,7 @@ export class StoreController {
     return this.service.listCategories(user.organizationId);
   }
 
+  @Permiso('store.catalog.manage')
   @Post('categories')
   createCategory(
     @CurrentUser() user: AuthUser,
@@ -71,6 +73,7 @@ export class StoreController {
     return this.service.createCategory(user.organizationId, dto);
   }
 
+  @Permiso('store.catalog.manage')
   @Patch('categories/:id')
   updateCategory(
     @CurrentUser() user: AuthUser,
@@ -81,6 +84,7 @@ export class StoreController {
   }
 
   /** Publica o despublica todos los productos de la categoría y sus hijas. */
+  @Permiso('store.product.publish')
   @Post('categories/:id/visibility')
   setCategoryVisibility(
     @CurrentUser() user: AuthUser,
@@ -90,6 +94,7 @@ export class StoreController {
     return this.service.setCategoryVisibility(user.organizationId, id, dto.visible);
   }
 
+  @Permiso('store.catalog.manage')
   @Delete('categories/:id')
   removeCategory(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.removeCategory(user.organizationId, id);
@@ -100,6 +105,7 @@ export class StoreController {
     return this.service.list(user.organizationId);
   }
 
+  @Permiso('store.product.create')
   @Post('products')
   create(
     @CurrentUser() user: AuthUser,
@@ -110,6 +116,7 @@ export class StoreController {
 
 
 
+  @Permiso('store.catalog.manage')
   @Patch('products/reorder')
   reorder(
     @CurrentUser() user: AuthUser,
@@ -123,6 +130,7 @@ export class StoreController {
     return this.service.get(user.organizationId, id);
   }
 
+  @Permiso('store.product.update')
   @Patch('products/:id')
   update(
     @CurrentUser() user: AuthUser,
@@ -132,12 +140,14 @@ export class StoreController {
     return this.service.update(user.organizationId, id, dto);
   }
 
+  @Permiso('store.product.delete')
   @Delete('products/:id')
   remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.remove(user.organizationId, id);
   }
 
   /** Paso 1 de la subida: URL firmada para mandar el archivo directo a R2. */
+  @Permiso('store.product.update')
   @Post('products/:id/images/upload-url')
   uploadUrl(
     @CurrentUser() user: AuthUser,
@@ -148,6 +158,7 @@ export class StoreController {
   }
 
   /** Paso 2: registrar la foto ya subida (verificada contra el almacenamiento). */
+  @Permiso('store.product.update')
   @Post('products/:id/images')
   confirmImage(
     @CurrentUser() user: AuthUser,
@@ -157,6 +168,7 @@ export class StoreController {
     return this.service.confirmImage(user.organizationId, id, dto);
   }
 
+  @Permiso('store.product.update')
   @Patch('products/:id/images/reorder')
   reorderImages(
     @CurrentUser() user: AuthUser,
@@ -166,6 +178,7 @@ export class StoreController {
     return this.service.reorderImages(user.organizationId, id, dto.ids);
   }
 
+  @Permiso('store.product.update')
   @Delete('products/:id/images/:imageId')
   removeImage(
     @CurrentUser() user: AuthUser,
@@ -178,6 +191,7 @@ export class StoreController {
   // ----- Banners del carrusel (rutas literales ANTES de ':id') -----
 
   /** Paso 1 de la subida: URL firmada para la imagen del banner. */
+  @Permiso('store.catalog.manage')
   @Post('banners/image/upload-url')
   bannerImageUploadUrl(
     @CurrentUser() user: AuthUser,
@@ -186,6 +200,7 @@ export class StoreController {
     return this.banners.createImageUploadUrl(user.organizationId, dto);
   }
 
+  @Permiso('store.catalog.manage')
   @Patch('banners/reorder')
   reorderBanners(
     @CurrentUser() user: AuthUser,
@@ -199,6 +214,7 @@ export class StoreController {
     return this.banners.list(user.organizationId);
   }
 
+  @Permiso('store.catalog.manage')
   @Post('banners')
   createBanner(
     @CurrentUser() user: AuthUser,
@@ -212,6 +228,7 @@ export class StoreController {
     return this.banners.get(user.organizationId, id);
   }
 
+  @Permiso('store.catalog.manage')
   @Patch('banners/:id')
   updateBanner(
     @CurrentUser() user: AuthUser,
@@ -221,6 +238,7 @@ export class StoreController {
     return this.banners.update(user.organizationId, id, dto);
   }
 
+  @Permiso('store.catalog.manage')
   @Delete('banners/:id')
   removeBanner(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.banners.remove(user.organizationId, id);
@@ -233,6 +251,7 @@ export class StoreController {
     return this.colecciones.list(user.organizationId);
   }
 
+  @Permiso('store.catalog.manage')
   @Post('colecciones')
   createColeccion(
     @CurrentUser() user: AuthUser,
@@ -246,6 +265,7 @@ export class StoreController {
     return this.colecciones.get(user.organizationId, id);
   }
 
+  @Permiso('store.catalog.manage')
   @Patch('colecciones/:id')
   updateColeccion(
     @CurrentUser() user: AuthUser,
@@ -262,11 +282,13 @@ export class StoreController {
   }
 
   /** Marca la principal (desmarca la anterior en una transacción). */
+  @Permiso('store.catalog.manage')
   @Post('colecciones/:id/principal')
   setPrincipalColeccion(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.colecciones.setPrincipal(user.organizationId, id);
   }
 
+  @Permiso('store.catalog.manage')
   @Delete('colecciones/:id')
   removeColeccion(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.colecciones.remove(user.organizationId, id);

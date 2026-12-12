@@ -29,6 +29,7 @@ import {
   type LoanPaymentCreateDto,
   type LoanUpdateDto,
 } from '@calc3d/shared';
+import { Permiso } from '../permisos/decoradores';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { exigirConfirmacionDeConciliacion } from '../common/conciliacion-guard';
@@ -422,6 +423,7 @@ export class LoansController {
     return this.service.get(user.organizationId, id);
   }
 
+  @Permiso('loans.manage')
   @Post()
   create(
     @CurrentUser() user: AuthUser,
@@ -430,6 +432,7 @@ export class LoansController {
     return this.service.create(user.organizationId, dto);
   }
 
+  @Permiso('loans.manage')
   @Patch(':id')
   update(
     @CurrentUser() user: AuthUser,
@@ -439,11 +442,13 @@ export class LoansController {
     return this.service.update(user.organizationId, id, dto);
   }
 
+  @Permiso('loans.manage')
   @Delete(':id')
   remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.remove(user.organizationId, id);
   }
 
+  @Permiso('loans.manage')
   @Post(':id/payments')
   addPayment(
     @CurrentUser() user: AuthUser,
@@ -459,6 +464,7 @@ export class LoansController {
    * ⚠️ Es `POST` y no `DELETE` a proposito: `DELETE` promete que la fila
    * desaparece, y acá no desaparece.
    */
+  @Permiso('loans.manage')
   @Post(':id/payments/:paymentId/void')
   voidPayment(
     @CurrentUser() user: AuthUser,

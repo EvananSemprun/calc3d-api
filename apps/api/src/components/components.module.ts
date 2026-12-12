@@ -25,6 +25,7 @@ import {
 import { costeoUsaFicha, rechazoDeBorrado, tieneHistorial } from '../common/borrar-ficha';
 import { exigirAfectadas, exigirAmbasPropias, exigirFichasDistintas, renombrarEnCosteo } from '../common/unir-fichas';
 import { ultimaCompraDeInsumo } from '../common/ultima-compra-de-insumo';
+import { Permiso } from '../permisos/decoradores';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { PrismaService } from '../prisma/prisma.service';
@@ -203,11 +204,13 @@ export class ComponentsController {
     return this.service.list(user.organizationId);
   }
 
+  @Permiso('catalogs.manage')
   @Post()
   create(@CurrentUser() user: AuthUser, @Body(new ZodValidationPipe(ComponentSchema)) dto: ComponentDto) {
     return this.service.create(user.organizationId, dto);
   }
 
+  @Permiso('catalogs.manage')
   @Patch(':id')
   update(
     @CurrentUser() user: AuthUser,
@@ -223,6 +226,7 @@ export class ComponentsController {
   }
 
   /** Unir este insumo dentro de otro. PATCH: es una acción sobre fichas existentes, no un alta. */
+  @Permiso('catalogs.manage')
   @Patch(':id/unir')
   unir(
     @CurrentUser() user: AuthUser,
@@ -232,6 +236,7 @@ export class ComponentsController {
     return this.service.unir(user.organizationId, id, dto);
   }
 
+  @Permiso('catalogs.manage')
   @Delete(':id')
   remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.remove(user.organizationId, id);

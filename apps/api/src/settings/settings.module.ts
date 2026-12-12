@@ -21,6 +21,7 @@ import {
   type LogoUploadDto,
   type SettingsUpdateDto,
 } from '@calc3d/shared';
+import { Permiso } from '../permisos/decoradores';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { PrismaService } from '../prisma/prisma.service';
@@ -142,6 +143,7 @@ export class SettingsController {
     return this.service.get(user.organizationId);
   }
 
+  @Permiso('settings.manage')
   @Patch()
   update(
     @CurrentUser() user: AuthUser,
@@ -163,6 +165,7 @@ export class SettingsController {
     res.end(data);
   }
 
+  @Permiso('settings.manage')
   @Put('logo')
   setLogo(
     @CurrentUser() user: AuthUser,
@@ -171,6 +174,7 @@ export class SettingsController {
     return this.service.setLogo(user.organizationId, dto);
   }
 
+  @Permiso('settings.manage')
   @Delete('logo')
   removeLogo(@CurrentUser() user: AuthUser) {
     return this.service.removeLogo(user.organizationId);

@@ -1,4 +1,5 @@
 import { Controller, Injectable, Module, Post } from '@nestjs/common';
+import { Permiso } from '../permisos/decoradores';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -64,6 +65,7 @@ export class OnboardingService {
 export class OnboardingController {
   constructor(private readonly service: OnboardingService) {}
 
+  @Permiso('catalogs.manage')
   @Post('seed-templates')
   seed(@CurrentUser() user: AuthUser) {
     return this.service.seedTemplates(user.organizationId);

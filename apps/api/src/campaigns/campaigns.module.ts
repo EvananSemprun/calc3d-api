@@ -31,6 +31,7 @@ import {
 import { Prisma } from '@prisma/client';
 import PDFDocument from 'pdfkit';
 import { writeToString } from 'fast-csv';
+import { Permiso } from '../permisos/decoradores';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { PrismaService } from '../prisma/prisma.service';
@@ -609,6 +610,7 @@ export class CampaignsController {
     return this.service.get(user.organizationId, id);
   }
 
+  @Permiso('campaigns.manage')
   @Post()
   create(
     @CurrentUser() user: AuthUser,
@@ -617,6 +619,7 @@ export class CampaignsController {
     return this.service.create(user.organizationId, dto);
   }
 
+  @Permiso('campaigns.manage')
   @Patch(':id')
   update(
     @CurrentUser() user: AuthUser,
@@ -626,6 +629,7 @@ export class CampaignsController {
     return this.service.update(user.organizationId, id, dto);
   }
 
+  @Permiso('campaigns.manage')
   @Delete(':id')
   remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.remove(user.organizationId, id);

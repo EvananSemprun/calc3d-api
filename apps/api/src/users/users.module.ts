@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { UpdateMeSchema, type UpdateMeDto } from '@calc3d/shared';
 import * as bcrypt from 'bcryptjs';
+import { Permiso, SinToken } from '../permisos/decoradores';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { PrismaService } from '../prisma/prisma.service';
@@ -63,11 +64,13 @@ export class UsersService {
 export class UsersController {
   constructor(private readonly service: UsersService) {}
 
+  @SinToken()
   @Get('me')
   me(@CurrentUser() user: AuthUser) {
     return this.service.me(user);
   }
 
+  @Permiso('profile.update')
   @Patch('me')
   updateMe(@CurrentUser() user: AuthUser, @Body(new ZodValidationPipe(UpdateMeSchema)) dto: UpdateMeDto) {
     return this.service.updateMe(user, dto);

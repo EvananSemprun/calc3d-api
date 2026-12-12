@@ -12,7 +12,7 @@ import {
 import { ProxyThrottlerGuard } from '../auth/throttler-proxy.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
-import { Publica } from '../permisos/decoradores';
+import { Permiso, Publica } from '../permisos/decoradores';
 import { StoreRequestsService } from './store-requests.service';
 
 /**
@@ -74,16 +74,19 @@ export class StoreRequestsController {
     return this.service.get(user.organizationId, id);
   }
 
+  @Permiso('store.requests.confirm')
   @Post(':id/confirm')
   confirm(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.confirm(user.organizationId, id);
   }
 
+  @Permiso('store.requests.discard')
   @Post(':id/discard')
   discard(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.discard(user.organizationId, id);
   }
 
+  @Permiso('store.requests.discard')
   @Delete(':id')
   remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.remove(user.organizationId, id);

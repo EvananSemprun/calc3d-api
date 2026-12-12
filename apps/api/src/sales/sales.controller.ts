@@ -9,6 +9,7 @@ import {
   type SaleCreateDto,
   type SaleUpdateDto,
 } from '@calc3d/shared';
+import { Permiso } from '../permisos/decoradores';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { SalesService } from './sales.service';
@@ -30,6 +31,7 @@ export class SalesController {
     return this.service.list(user.organizationId, q.from ?? undefined, q.to ?? undefined);
   }
 
+  @Permiso('sales.create')
   @Post()
   create(@CurrentUser() user: AuthUser, @Body(new ZodValidationPipe(SaleCreateSchema)) dto: SaleCreateDto) {
     return this.service.create(user.organizationId, dto);
@@ -37,6 +39,7 @@ export class SalesController {
 
 
 
+  @Permiso('sales.update')
   @Patch(':id')
   update(
     @CurrentUser() user: AuthUser,
@@ -46,6 +49,7 @@ export class SalesController {
     return this.service.update(user.organizationId, id, dto);
   }
 
+  @Permiso('sales.delete')
   @Delete(':id')
   remove(
     @CurrentUser() user: AuthUser,

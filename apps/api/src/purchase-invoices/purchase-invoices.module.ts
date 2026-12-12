@@ -46,6 +46,7 @@ import {
   cargoPorUnidad,
   MENSAJE_ENVIO_CON_ALGO_RECIBIDO,
 } from '@calc3d/shared';
+import { Permiso } from '../permisos/decoradores';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { exigirConfirmacionDeConciliacion } from '../common/conciliacion-guard';
@@ -1285,6 +1286,7 @@ export class PurchaseInvoicesController {
     return this.service.get(user.organizationId, id);
   }
 
+  @Permiso('purchases.manage')
   @Post()
   create(
     @CurrentUser() user: AuthUser,
@@ -1293,6 +1295,7 @@ export class PurchaseInvoicesController {
     return this.service.create(user.organizationId, dto);
   }
 
+  @Permiso('purchases.manage')
   @Put(':id')
   update(
     @CurrentUser() user: AuthUser,
@@ -1306,6 +1309,7 @@ export class PurchaseInvoicesController {
    * El envío / otros cargos. Su propia puerta: corregir la factura no lo lleva,
    * y acá vive la regla «nada recibido todavía» (409).
    */
+  @Permiso('purchases.manage')
   @Put(':id/extra-charges')
   fijarCargo(
     @CurrentUser() user: AuthUser,
@@ -1316,6 +1320,7 @@ export class PurchaseInvoicesController {
   }
 
   /** Anular es POST y pide motivo: no es un DELETE, la factura sigue existiendo. */
+  @Permiso('purchases.manage')
   @Post(':id/void')
   void(
     @CurrentUser() user: AuthUser,
@@ -1325,11 +1330,13 @@ export class PurchaseInvoicesController {
     return this.service.void(user.organizationId, id, dto);
   }
 
+  @Permiso('purchases.manage')
   @Delete(':id')
   remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.remove(user.organizationId, id);
   }
 
+  @Permiso('purchases.manage')
   @Post(':id/payments')
   addPayment(
     @CurrentUser() user: AuthUser,
@@ -1339,6 +1346,7 @@ export class PurchaseInvoicesController {
     return this.service.addPayment(user.organizationId, id, dto);
   }
 
+  @Permiso('purchases.manage')
   @Post(':id/lines/:lineId/receive')
   receive(
     @CurrentUser() user: AuthUser,
@@ -1355,6 +1363,7 @@ export class PurchaseInvoicesController {
    * cantidad). Un `quantity` del cliente podría no coincidir con ninguna
    * recepción real y dejaría `received` contando algo que nunca pasó.
    */
+  @Permiso('purchases.manage')
   @Post(':id/lines/:lineId/unreceive')
   unreceive(
     @CurrentUser() user: AuthUser,
@@ -1364,6 +1373,7 @@ export class PurchaseInvoicesController {
     return this.service.unreceive(user.organizationId, id, lineId);
   }
 
+  @Permiso('purchases.manage')
   @Post(':id/payments/:paymentId/void')
   voidPayment(
     @CurrentUser() user: AuthUser,
