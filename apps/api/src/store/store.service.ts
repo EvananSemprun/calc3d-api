@@ -6,7 +6,9 @@ import {
   categoriaConSusHijas,
   STORE_IMAGE_MAX_COUNT,
   STORE_IMAGE_MIME_TYPES,
+  puede,
   slugify,
+  type Rol,
   type StoreCategoryDto,
   type StoreCategoryUpdateDto,
   type StoreCategoryVisibilityResult,
@@ -16,6 +18,7 @@ import {
   type StoreProductUpdateDto,
 } from '@calc3d/shared';
 import { Prisma } from '@prisma/client';
+import { exigirReglasDeProducto } from '../permisos/reglas-de-producto';
 import { PrismaService } from '../prisma/prisma.service';
 import { ObjectStorageService } from '../storage/object-storage.service';
 import { RecostService } from './recost.service';
@@ -90,7 +93,9 @@ export class StoreService {
     };
   }
 
-  async create(organizationId: string, dto: StoreProductCreateDto) {
+  async create(organizationId: string, dto: StoreProductCreateDto, rol: Rol) {
+    // Quien no puede publicar crea un borrador, sin error: es lo que vino a hacer.
+    const visible = dto.visible && puede(rol, 'store.product.publish');
     this.assertUnDrivesPhoto(dto.optionGroups);
     const slug = await this.uniqueSlug(organizationId, dto.slug ?? slugify(dto.name));
     if (!slug) throw new BadRequestException('El nombre no genera un enlace válido');
@@ -120,9 +125,9 @@ export class StoreService {
         specs: dto.specs as unknown as Prisma.InputJsonValue,
         priceTiers: (dto.priceTiers ?? []) as unknown as Prisma.InputJsonValue,
         minQty: dto.minQty,
-        visible: dto.visible,
+        visible,
         // Se publica AHORA si nace visible. De esta fecha sale la insignia «Nuevo».
-        publishedAt: dto.visible ? new Date() : null,
+        publishedAt: visible ? new Date() : null,
         position,
         categoryId: dto.categoryId ?? null,
         input: (dto.input as unknown as Prisma.InputJsonValue) ?? Prisma.DbNull,
@@ -146,8 +151,9 @@ export class StoreService {
     return new Date();
   }
 
-  async update(organizationId: string, id: string, dto: StoreProductUpdateDto) {
+  async update(organizationId: string, id: string, dto: StoreProductUpdateDto, rol: Rol) {
     const current = await this.get(organizationId, id);
+    exigirReglasDeProducto(rol, current, dto);
     await this.assertCategory(organizationId, dto.categoryId);
 
     const slug =

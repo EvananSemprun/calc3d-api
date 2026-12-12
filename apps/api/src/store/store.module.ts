@@ -111,7 +111,7 @@ export class StoreController {
     @CurrentUser() user: AuthUser,
     @Body(new ZodValidationPipe(StoreProductCreateSchema)) dto: StoreProductCreateDto,
   ) {
-    return this.service.create(user.organizationId, dto);
+    return this.service.create(user.organizationId, dto, user.role);
   }
 
 
@@ -137,7 +137,7 @@ export class StoreController {
     @Param('id') id: string,
     @Body(new ZodValidationPipe(StoreProductUpdateSchema)) dto: StoreProductUpdateDto,
   ) {
-    return this.service.update(user.organizationId, id, dto);
+    return this.service.update(user.organizationId, id, dto, user.role);
   }
 
   @Permiso('store.product.delete')

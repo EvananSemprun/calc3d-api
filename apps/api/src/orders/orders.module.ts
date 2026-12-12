@@ -36,6 +36,8 @@ import {
 } from '@calc3d/shared';
 import { Prisma } from '@prisma/client';
 import { Permiso } from '../permisos/decoradores';
+import { exigirAbonoPermitido, exigirReglasDeEncargo } from '../permisos/reglas-de-encargo';
+import type { Rol } from '@calc3d/shared';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { ExchangeRatesModule } from '../exchange-rates/exchange-rates.module';
@@ -104,7 +106,8 @@ export class OrdersService {
     return withTotals(order);
   }
 
-  async create(organizationId: string, dto: OrderCreateDto) {
+  async create(organizationId: string, dto: OrderCreateDto, rol: Rol) {
+    exigirReglasDeEncargo(rol, null, dto);
     // Correlativo por organización a prueba de concurrencia: el mayor code + 1.
     const last = await this.prisma.order.findFirst({
       where: { organizationId },
@@ -136,8 +139,9 @@ export class OrdersService {
     });
   }
 
-  async update(organizationId: string, id: string, dto: OrderUpdateDto) {
+  async update(organizationId: string, id: string, dto: OrderUpdateDto, rol: Rol) {
     const actual = await this.ensureOwned(organizationId, id);
+    exigirReglasDeEncargo(rol, actual, dto);
     const lineas = dto.lines
       ? await this.prepararLineas(organizationId, dto.lines, (actual.lines as unknown as OrderLineDto[]) ?? [])
       : undefined;
@@ -194,12 +198,13 @@ export class OrdersService {
    * centavos es el caso real, y trabar ahí sería trabar justo lo que esto
    * viene a resolver. El panel avisa antes de guardar.
    */
-  async addPayment(organizationId: string, orderId: string, dto: PaymentCreateDto) {
+  async addPayment(organizationId: string, orderId: string, dto: PaymentCreateDto, rol: Rol) {
     const order = await this.prisma.order.findFirst({
       where: { id: orderId, organizationId },
-      select: { currencyLabel: true },
+      select: { currencyLabel: true, status: true },
     });
     if (!order) throw new NotFoundException('Pedido no encontrado');
+    exigirAbonoPermitido(rol, order);
     // Un abono es plata que entra a la caja en `dto.date`.
     await exigirConfirmacionDeConciliacion(this.prisma, organizationId, [dto.date], dto.confirmoConciliacion);
 
@@ -445,7 +450,7 @@ export class OrdersController {
     @CurrentUser() user: AuthUser,
     @Body(new ZodValidationPipe(OrderCreateSchema)) dto: OrderCreateDto,
   ) {
-    return this.service.create(user.organizationId, dto);
+    return this.service.create(user.organizationId, dto, user.role);
   }
 
   @Permiso('orders.update')
@@ -455,7 +460,7 @@ export class OrdersController {
     @Param('id') id: string,
     @Body(new ZodValidationPipe(OrderUpdateSchema)) dto: OrderUpdateDto,
   ) {
-    return this.service.update(user.organizationId, id, dto);
+    return this.service.update(user.organizationId, id, dto, user.role);
   }
 
   @Permiso('orders.delete')
@@ -471,7 +476,7 @@ export class OrdersController {
     @Param('id') id: string,
     @Body(new ZodValidationPipe(PaymentCreateSchema)) dto: PaymentCreateDto,
   ) {
-    return this.service.addPayment(user.organizationId, id, dto);
+    return this.service.addPayment(user.organizationId, id, dto, user.role);
   }
 
   @Permiso('orders.payment.delete')

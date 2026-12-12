@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { OrdersService } from './orders.module';
 
 function makePrisma() {
@@ -62,7 +62,7 @@ describe('OrdersService', () => {
       ratesMock.snapshotJson.mockResolvedValue({ VES: { rate: 667, source: 'MANUAL', at: 'x' } });
       prisma.order.create.mockResolvedValue({ id: 'o-new' });
 
-      await service.create(ORG, { clientId: 'c1', status: 'QUOTED', lines } as any);
+      await service.create(ORG, { clientId: 'c1', status: 'QUOTED', lines } as any, 'OWNER');
 
       const data = prisma.order.create.mock.calls[0][0].data;
       expect(data.code).toBe(8);
@@ -73,7 +73,7 @@ describe('OrdersService', () => {
     it('el primer pedido de la organización arranca en code 1', async () => {
       prisma.order.findFirst.mockResolvedValue(null);
       prisma.order.create.mockResolvedValue({ id: 'o1' });
-      await service.create(ORG, { clientId: 'c1', status: 'QUOTED', lines: [] } as any);
+      await service.create(ORG, { clientId: 'c1', status: 'QUOTED', lines: [] } as any, 'OWNER');
       expect(prisma.order.create.mock.calls[0][0].data.code).toBe(1);
     });
   });
@@ -86,7 +86,7 @@ describe('OrdersService', () => {
         .mockResolvedValueOnce({ id: 'o1', lines, payments: [{ amount: '120' }] }); // get
       prisma.payment.create.mockResolvedValue({});
 
-      const out = await service.addPayment(ORG, 'o1', { date: '2026-07-06', amount: 120 } as any);
+      const out = await service.addPayment(ORG, 'o1', { date: '2026-07-06', amount: 120 } as any, 'OWNER');
 
       expect(prisma.payment.create).toHaveBeenCalledWith({
         data: {
@@ -115,7 +115,7 @@ describe('OrdersService', () => {
         { label: 'Dólar BCV', currencyCode: 'VES', rate: 667 },
       ]);
 
-      await service.addPayment(ORG, 'o1', { date: '2026-07-06', amount: 120 } as any);
+      await service.addPayment(ORG, 'o1', { date: '2026-07-06', amount: 120 } as any, 'OWNER');
 
       expect(prisma.payment.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
@@ -133,7 +133,7 @@ describe('OrdersService', () => {
       prisma.payment.create.mockResolvedValue({});
       ratesMock.latest.mockResolvedValue([{ label: 'Dólar BCV', currencyCode: 'VES', rate: 667 }]);
 
-      await service.addPayment(ORG, 'o1', { date: '2026-07-06', amount: 120 } as any);
+      await service.addPayment(ORG, 'o1', { date: '2026-07-06', amount: 120 } as any, 'OWNER');
 
       expect(prisma.payment.create).toHaveBeenCalledWith({
         data: expect.objectContaining({ rate: null, currencyCode: null, currencyLabel: null }),
@@ -143,7 +143,7 @@ describe('OrdersService', () => {
     it('addPayment no acepta un abono de un pedido de otra organización', async () => {
       prisma.order.findFirst.mockResolvedValue(null);
       await expect(
-        service.addPayment(ORG, 'o1', { date: '2026-07-06', amount: 120 } as any),
+        service.addPayment(ORG, 'o1', { date: '2026-07-06', amount: 120 } as any, 'OWNER'),
       ).rejects.toThrow(NotFoundException);
       expect(prisma.payment.create).not.toHaveBeenCalled();
     });
@@ -174,7 +174,7 @@ describe('OrdersService', () => {
 
       it('DERIVA el USD dividiendo los bolívares entre la tasa', async () => {
         conTasas();
-        await service.addPayment(ORG, 'o1', enBs() as any);
+        await service.addPayment(ORG, 'o1', enBs() as any, 'OWNER');
         expect(prisma.payment.create).toHaveBeenCalledWith({
           data: expect.objectContaining({
             amount: 7.6, // 1900 ÷ 250
@@ -192,7 +192,7 @@ describe('OrdersService', () => {
        */
       it('usa la tasa del ABONO, no la vigente de la app', async () => {
         conTasas();
-        await service.addPayment(ORG, 'o1', enBs() as any);
+        await service.addPayment(ORG, 'o1', enBs() as any, 'OWNER');
         const data = prisma.payment.create.mock.calls[0][0].data;
         expect(data.rate).toBe(250);
         expect(data.amount).toBe(7.6); // con la vigente (260) daría 7.3077
@@ -200,7 +200,7 @@ describe('OrdersService', () => {
 
       it('guarda los bolívares EXACTOS que se escribieron', async () => {
         conTasas();
-        await service.addPayment(ORG, 'o1', enBs({ amountForeign: 1900.5 }) as any);
+        await service.addPayment(ORG, 'o1', enBs({ amountForeign: 1900.5 }) as any, 'OWNER');
         expect(prisma.payment.create.mock.calls[0][0].data.amountForeign).toBe(1900.5);
       });
 
@@ -211,7 +211,7 @@ describe('OrdersService', () => {
        */
       it('IGNORA un monto en USD metido en el cuerpo', async () => {
         conTasas();
-        await service.addPayment(ORG, 'o1', enBs({ amount: 999999 }) as any);
+        await service.addPayment(ORG, 'o1', enBs({ amount: 999999 }) as any, 'OWNER');
         expect(prisma.payment.create.mock.calls[0][0].data.amount).toBe(7.6);
       });
 
@@ -223,21 +223,21 @@ describe('OrdersService', () => {
       it("un abono en Bs que convierte a $0 se rechaza con 400 y NO escribe", async () => {
         conTasas();
         await expect(
-          service.addPayment(ORG, "o1", enBs({ amountForeign: 0.001 }) as any),
+          service.addPayment(ORG, "o1", enBs({ amountForeign: 0.001 }) as any, 'OWNER'),
         ).rejects.toThrow(BadRequestException);
         expect(prisma.payment.create).not.toHaveBeenCalled();
       });
 
       it("…y su hermano: un monto chico pero que da >= 0,0001 SÍ se registra", async () => {
         conTasas();
-        await service.addPayment(ORG, "o1", enBs({ amountForeign: 0.025 }) as any);
+        await service.addPayment(ORG, "o1", enBs({ amountForeign: 0.025 }) as any, 'OWNER');
         expect(prisma.payment.create.mock.calls[0][0].data.amount).toBe(0.0001);
       });
 
       it('con una moneda que ya no existe corta ANTES de escribir', async () => {
         prisma.order.findFirst.mockResolvedValueOnce({ id: 'o1', currencyLabel: null });
         ratesMock.latest.mockResolvedValue([{ label: 'Dólar BCV', currencyCode: 'VES', rate: 667 }]);
-        await expect(service.addPayment(ORG, 'o1', enBs() as any)).rejects.toThrow(
+        await expect(service.addPayment(ORG, 'o1', enBs() as any, 'OWNER')).rejects.toThrow(
           /Ya no existe la tasa/,
         );
         expect(prisma.payment.create).not.toHaveBeenCalled();
@@ -249,7 +249,7 @@ describe('OrdersService', () => {
        */
       it('con la moneda cargada SÍ escribe', async () => {
         conTasas();
-        await service.addPayment(ORG, 'o1', enBs() as any);
+        await service.addPayment(ORG, 'o1', enBs() as any, 'OWNER');
         expect(prisma.payment.create).toHaveBeenCalled();
       });
 
@@ -258,7 +258,7 @@ describe('OrdersService', () => {
           .mockResolvedValueOnce({ id: 'o1', currencyLabel: null })
           .mockResolvedValueOnce({ id: 'o1', lines, payments: [] });
         prisma.payment.create.mockResolvedValue({});
-        await service.addPayment(ORG, 'o1', { date: '2026-11-07', amount: 50 } as any);
+        await service.addPayment(ORG, 'o1', { date: '2026-11-07', amount: 50 } as any, 'OWNER');
         expect(prisma.payment.create.mock.calls[0][0].data.amountForeign).toBeUndefined();
       });
 
@@ -272,7 +272,7 @@ describe('OrdersService', () => {
           .mockResolvedValueOnce({ id: 'o1', currencyLabel: null })
           .mockResolvedValueOnce({ id: 'o1', lines, payments: [{ amount: '400' }] });
         prisma.payment.create.mockResolvedValue({});
-        const out = await service.addPayment(ORG, 'o1', { date: '2026-11-07', amount: 400 } as any);
+        const out = await service.addPayment(ORG, 'o1', { date: '2026-11-07', amount: 400 } as any, 'OWNER');
         expect(out.balance).toBe(-100); // 300 - 400
       });
     });
@@ -323,7 +323,7 @@ describe('OrdersService — líneas de producto', () => {
     ...extra,
   });
   const crear = (lineasDelPedido: unknown[], org = ORG) =>
-    service.create(org, { clientId: 'c1', status: 'QUOTED', lines: lineasDelPedido } as any);
+    service.create(org, { clientId: 'c1', status: 'QUOTED', lines: lineasDelPedido } as any, 'OWNER');
 
   beforeEach(() => {
     prisma = {
@@ -466,7 +466,7 @@ describe('OrdersService — líneas de producto', () => {
       const copia = [...productos];
       productos.length = 0; // el producto se borró
       try {
-        await service.update(ORG, 'o1', { lines: [{ ...guardada }] } as any);
+        await service.update(ORG, 'o1', { lines: [{ ...guardada }] } as any, 'OWNER');
         expect(enUpdate()[0].unitCost).toBe(0.3);
         expect(prisma.storeProduct.findMany).not.toHaveBeenCalled();
       } finally {
@@ -478,14 +478,14 @@ describe('OrdersService — líneas de producto', () => {
       await expect(
         service.update(ORG, 'o1', {
           lines: [{ ...guardada, options: [{ grupo: 'Modelo', valor: 'Estrella' }] }],
-        } as any),
+        } as any, 'OWNER'),
       ).rejects.toThrow(BadRequestException);
     });
 
     it('una línea nueva se valida y se congela; la intacta conserva su costo', async () => {
       await service.update(ORG, 'o1', {
         lines: [{ ...guardada }, linea({ options: [{ grupo: 'Tamaño', valor: 'Grande' }] })],
-      } as any);
+      } as any, 'OWNER');
       expect(enUpdate()[0].unitCost).toBe(0.3);
       expect(enUpdate()[1].unitCost).toBe(0.36);
     });
@@ -498,7 +498,7 @@ describe('OrdersService — líneas de producto', () => {
       prisma.order.findFirst.mockResolvedValue({ id: 'o1', lines: [linea({ options: dos, unitCost: 0.3 })] });
       await service.update(ORG, 'o1', {
         lines: [linea({ options: [...dos].reverse(), unitCost: 0.3 })],
-      } as any);
+      } as any, 'OWNER');
       expect(prisma.storeProduct.findMany).toHaveBeenCalledTimes(1);
     });
 
@@ -511,7 +511,7 @@ describe('OrdersService — líneas de producto', () => {
         lines: [{ ...guardada, options: [{ valor: 'Letra B', grupo: 'Modelo' }] }],
       });
       try {
-        await service.update(ORG, 'o1', { lines: [{ ...guardada }] } as any);
+        await service.update(ORG, 'o1', { lines: [{ ...guardada }] } as any, 'OWNER');
         expect(prisma.storeProduct.findMany).not.toHaveBeenCalled();
         expect(enUpdate()[0].unitCost).toBe(0.3);
       } finally {
@@ -522,14 +522,14 @@ describe('OrdersService — líneas de producto', () => {
     it('una línea INTACTA que llega SIN la clave unitCost recupera el de la guardada', async () => {
       const sinClave = linea();
       expect(sinClave).not.toHaveProperty('unitCost');
-      await service.update(ORG, 'o1', { lines: [sinClave] } as any);
+      await service.update(ORG, 'o1', { lines: [sinClave] } as any, 'OWNER');
       expect(enUpdate()[0].unitCost).toBe(0.3);
       expect(recostMock.recost).not.toHaveBeenCalled();
     });
 
     it('…y una intacta guardada con unitCost null recupera ese null (no se recostea)', async () => {
       prisma.order.findFirst.mockResolvedValue({ id: 'o1', lines: [linea({ unitCost: null })] });
-      await service.update(ORG, 'o1', { lines: [linea()] } as any);
+      await service.update(ORG, 'o1', { lines: [linea()] } as any, 'OWNER');
       expect(enUpdate()[0]).toHaveProperty('unitCost', null);
       expect(recostMock.recost).not.toHaveBeenCalled();
     });
@@ -539,19 +539,19 @@ describe('OrdersService — líneas de producto', () => {
         id: 'o1',
         lines: [linea({ unitCost: 0.3 }), linea({ unitCost: 0.4 })],
       });
-      await service.update(ORG, 'o1', { lines: [linea(), linea()] } as any);
+      await service.update(ORG, 'o1', { lines: [linea(), linea()] } as any, 'OWNER');
       expect(enUpdate().map((l) => l.unitCost)).toEqual([0.3, 0.4]);
     });
 
     it('una línea CAMBIADA sin la clave unitCost sigue congelando el costo de hoy', async () => {
       await service.update(ORG, 'o1', {
         lines: [linea({ options: [{ grupo: 'Modelo', valor: 'Ficha de póker' }] })],
-      } as any);
+      } as any, 'OWNER');
       expect(enUpdate()[0].unitCost).toBe(0.36);
     });
 
     it('sin lines en el cuerpo no toca las líneas ni la base de productos', async () => {
-      await service.update(ORG, 'o1', { notes: 'x' } as any);
+      await service.update(ORG, 'o1', { notes: 'x' } as any, 'OWNER');
       expect(prisma.order.update.mock.calls[0][0].data.lines).toBeUndefined();
       expect(prisma.storeProduct.findMany).not.toHaveBeenCalled();
     });
@@ -575,7 +575,7 @@ describe('OrdersService — cuándo quedó listo y cuándo se entregó (2026-11-
 
   it('crear un encargo en DELIVERED fija readyAt y deliveredAt', async () => {
     prisma.order.findFirst.mockResolvedValue(null);
-    await service.create(ORG, { clientId: 'c1', status: 'DELIVERED', lines: [] } as any);
+    await service.create(ORG, { clientId: 'c1', status: 'DELIVERED', lines: [] } as any, 'OWNER');
     const data = prisma.order.create.mock.calls[0][0].data;
     expect(data.readyAt).toBeInstanceOf(Date);
     expect(data.deliveredAt).toBeInstanceOf(Date);
@@ -583,7 +583,7 @@ describe('OrdersService — cuándo quedó listo y cuándo se entregó (2026-11-
 
   it('crear un encargo cotizado no fija fechas', async () => {
     prisma.order.findFirst.mockResolvedValue(null);
-    await service.create(ORG, { clientId: 'c1', status: 'QUOTED', lines: [] } as any);
+    await service.create(ORG, { clientId: 'c1', status: 'QUOTED', lines: [] } as any, 'OWNER');
     const data = prisma.order.create.mock.calls[0][0].data;
     expect(data.readyAt).toBeNull();
     expect(data.deliveredAt).toBeNull();
@@ -591,35 +591,65 @@ describe('OrdersService — cuándo quedó listo y cuándo se entregó (2026-11-
 
   it('actualizar a READY fija readyAt', async () => {
     actual({ status: 'IN_PRODUCTION' });
-    await service.update(ORG, 'o1', { status: 'READY' } as any);
+    await service.update(ORG, 'o1', { status: 'READY' } as any, 'OWNER');
     expect(datosDelUpdate().readyAt).toBeInstanceOf(Date);
     expect(datosDelUpdate().deliveredAt).toBeNull();
   });
 
   it('actualizar sin status no toca las fechas', async () => {
     actual({ status: 'DELIVERED', readyAt: ANTES, deliveredAt: ANTES });
-    await service.update(ORG, 'o1', { notes: 'x' } as any);
+    await service.update(ORG, 'o1', { notes: 'x' } as any, 'OWNER');
     expect(datosDelUpdate()).not.toHaveProperty('readyAt');
     expect(datosDelUpdate()).not.toHaveProperty('deliveredAt');
   });
 
   it('actualizar al mismo estado no mueve la fecha', async () => {
     actual({ status: 'DELIVERED', readyAt: ANTES, deliveredAt: ANTES });
-    await service.update(ORG, 'o1', { status: 'DELIVERED' } as any);
+    await service.update(ORG, 'o1', { status: 'DELIVERED' } as any, 'OWNER');
     expect(datosDelUpdate()).not.toHaveProperty('deliveredAt');
   });
 
   it('volver de DELIVERED a IN_PRODUCTION borra las dos', async () => {
     actual({ status: 'DELIVERED', readyAt: ANTES, deliveredAt: ANTES });
-    await service.update(ORG, 'o1', { status: 'IN_PRODUCTION' } as any);
+    await service.update(ORG, 'o1', { status: 'IN_PRODUCTION' } as any, 'OWNER');
     expect(datosDelUpdate().readyAt).toBeNull();
     expect(datosDelUpdate().deliveredAt).toBeNull();
   });
 
   it('pasar a DELIVERED conserva el readyAt que ya tenía', async () => {
     actual({ status: 'READY', readyAt: ANTES });
-    await service.update(ORG, 'o1', { status: 'DELIVERED' } as any);
+    await service.update(ORG, 'o1', { status: 'DELIVERED' } as any, 'OWNER');
     expect(datosDelUpdate().readyAt).toEqual(ANTES);
     expect(datosDelUpdate().deliveredAt).toBeInstanceOf(Date);
+  });
+});
+
+describe('OrdersService — lo que el rol no alcanza no se escribe (2026-12-12)', () => {
+  const armar = (status: string) => {
+    const prisma = makePrisma();
+    prisma.order.findFirst.mockResolvedValue({ id: 'o1', status, lines: [], payments: [], currencyLabel: null });
+    return { prisma, service: new OrdersService(prisma as any, ratesMock as any, recostMock as any) };
+  };
+
+  it('un Operador no edita uno entregado', async () => {
+    const { prisma, service } = armar('DELIVERED');
+    await expect(service.update(ORG, 'o1', { notes: 'x' }, 'OPERATOR')).rejects.toThrow(ForbiddenException);
+    expect(prisma.order.update).not.toHaveBeenCalled();
+  });
+
+  it('un Operador no crea uno ya cancelado', async () => {
+    const { prisma, service } = armar('QUOTED');
+    await expect(
+      service.create(ORG, { clientId: 'c1', status: 'CANCELLED', lines: [] }, 'OPERATOR'),
+    ).rejects.toThrow(ForbiddenException);
+    expect(prisma.order.create).not.toHaveBeenCalled();
+  });
+
+  it('un Operador no cobra uno cancelado', async () => {
+    const { prisma, service } = armar('CANCELLED');
+    await expect(
+      service.addPayment(ORG, 'o1', { date: '2026-12-01', amount: 5 }, 'OPERATOR'),
+    ).rejects.toThrow(ForbiddenException);
+    expect(prisma.payment.create).not.toHaveBeenCalled();
   });
 });

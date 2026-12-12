@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { StoreProductCreateSchema } from '@calc3d/shared';
 import { StoreService } from './store.service';
 
@@ -127,7 +127,7 @@ describe('Catálogo de tienda (panel)', () => {
         priceUsd: 3.5,
         kind: 'PHYSICAL',
         input: COSTEO,
-      });
+      }, 'OWNER');
       const data = prisma.storeProduct.create.mock.calls[0][0].data;
       // El costo del caso: 100 g de un rollo de $20/1000 g = $2, más 8 % de
       // merma = $2.16. Nada de esto vino del cliente.
@@ -143,7 +143,7 @@ describe('Catálogo de tienda (panel)', () => {
         priceUsd: 3.5,
         kind: 'PHYSICAL',
         input: COSTEO,
-      });
+      }, 'OWNER');
       const data = prisma.storeProduct.create.mock.calls[0][0].data;
       // 100 g de un rollo de $20/1000 g = $2, más 8 % de merma = $2.16.
       expect(Number(data.costAtPublish)).toBeCloseTo(2.16, 2);
@@ -168,7 +168,7 @@ describe('Catálogo de tienda (panel)', () => {
 
       expect('costAtPublish' in parsed).toBe(false);
 
-      await service.create(ORG, parsed);
+      await service.create(ORG, parsed, 'OWNER');
       const data = prisma.storeProduct.create.mock.calls[0][0].data;
       expect(Number(data.costAtPublish)).toBeCloseTo(2.16, 2);
     });
@@ -180,7 +180,7 @@ describe('Catálogo de tienda (panel)', () => {
         name: 'Diseño a medida',
         priceUsd: 20,
         kind: 'SERVICE',
-      });
+      }, 'OWNER');
       expect(prisma.storeProduct.create).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ costAtPublish: null }) }),
       );
@@ -195,7 +195,7 @@ describe('Catálogo de tienda (panel)', () => {
         name: 'Llaveros de Copa del Mundial',
         priceUsd: 2,
         kind: 'PHYSICAL',
-      });
+      }, 'OWNER');
       expect(prisma.storeProduct.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({ slug: 'llaveros-de-copa-del-mundial' }),
@@ -216,7 +216,7 @@ describe('Catálogo de tienda (panel)', () => {
         name: 'Llavero',
         priceUsd: 2,
         kind: 'PHYSICAL',
-      });
+      }, 'OWNER');
       expect(prisma.storeProduct.create).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ slug: 'llavero-2' }) }),
       );
@@ -370,7 +370,7 @@ describe('guardado de opciones con ids estables', () => {
           options: [{ id: 'o1', value: 'Rojo', priceDeltaUsd: 0 }, { id: 'o2', value: 'Azul', priceDeltaUsd: 0 }],
         },
       ],
-    });
+    }, 'OWNER');
     // Se actualiza en su lugar (id preservado), NO se recrea el grupo.
     expect(prisma.storeOptionGroup.update).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: 'g1' } }),
@@ -392,7 +392,7 @@ describe('guardado de opciones con ids estables', () => {
           { name: 'A', required: false, drivesPhoto: true, options: [{ value: 'x', priceDeltaUsd: 0 }] },
           { name: 'B', required: false, drivesPhoto: true, options: [{ value: 'y', priceDeltaUsd: 0 }] },
         ],
-      }),
+      }, 'OWNER'),
     ).rejects.toThrow();
   });
 
@@ -416,7 +416,7 @@ describe('guardado de opciones con ids estables', () => {
       optionGroups: [
         { id: 'g1', name: 'Color', required: true, drivesPhoto: true, options: [{ id: 'o2', value: 'Azul', priceDeltaUsd: 0 }] },
       ],
-    });
+    }, 'OWNER');
     expect(storage.remove).toHaveBeenCalledWith(`${ORG}/store/sp1/rojo.jpg`);
   });
 
@@ -429,7 +429,7 @@ describe('guardado de opciones con ids estables', () => {
       },
     ]);
     // El DTO ya no trae g1 → el grupo entero (con su foto) se borra.
-    await service.update(ORG, 'sp1', { ...BASE, name: 'Llavero', priceUsd: 10, optionGroups: [] });
+    await service.update(ORG, 'sp1', { ...BASE, name: 'Llavero', priceUsd: 10, optionGroups: [] }, 'OWNER');
     expect(storage.remove).toHaveBeenCalledWith(`${ORG}/store/sp1/rojo.jpg`);
   });
 });
@@ -441,13 +441,13 @@ describe('guardado de opciones con ids estables', () => {
 describe('fecha de la primera publicación', () => {
   it('una ficha que nace oculta no tiene fecha de publicación', async () => {
     const { prisma, service } = makeDeps();
-    await service.create(ORG, { ...BASE, name: 'Oculta', priceUsd: 8, visible: false });
+    await service.create(ORG, { ...BASE, name: 'Oculta', priceUsd: 8, visible: false }, 'OWNER');
     expect(prisma.storeProduct.create.mock.calls[0][0].data.publishedAt).toBeNull();
   });
 
   it('una que nace visible se publica ahora', async () => {
     const { prisma, service } = makeDeps();
-    await service.create(ORG, { ...BASE, name: 'Visible', priceUsd: 8, visible: true });
+    await service.create(ORG, { ...BASE, name: 'Visible', priceUsd: 8, visible: true }, 'OWNER');
     expect(prisma.storeProduct.create.mock.calls[0][0].data.publishedAt).toBeInstanceOf(Date);
   });
 
@@ -456,7 +456,7 @@ describe('fecha de la primera publicación', () => {
     prisma.storeProduct.findFirst.mockImplementation(({ where }: { where: Record<string, unknown> }) =>
       Promise.resolve(where.slug ? null : { ...FICHA, visible: false, publishedAt: null }),
     );
-    await service.update(ORG, 'sp1', { ...BASE, name: 'Llavero', priceUsd: 10, visible: true });
+    await service.update(ORG, 'sp1', { ...BASE, name: 'Llavero', priceUsd: 10, visible: true }, 'OWNER');
     expect(prisma.storeProduct.update.mock.calls[0][0].data.publishedAt).toBeInstanceOf(Date);
   });
 
@@ -468,7 +468,7 @@ describe('fecha de la primera publicación', () => {
     prisma.storeProduct.findFirst.mockImplementation(({ where }: { where: Record<string, unknown> }) =>
       Promise.resolve(where.slug ? null : { ...FICHA, visible: false, publishedAt: vieja }),
     );
-    await service.update(ORG, 'sp1', { ...BASE, name: 'Llavero', priceUsd: 10, visible: true });
+    await service.update(ORG, 'sp1', { ...BASE, name: 'Llavero', priceUsd: 10, visible: true }, 'OWNER');
     expect(prisma.storeProduct.update.mock.calls[0][0].data.publishedAt).toBeUndefined();
   });
 });
@@ -478,27 +478,27 @@ describe('texto de promoción (privado, del panel)', () => {
 
   it('al crear la ficha guarda el texto', async () => {
     const { prisma, service } = makeDeps();
-    await service.create(ORG, { ...BASE, name: 'Llavero', priceUsd: 3.5, promoText: TEXTO });
+    await service.create(ORG, { ...BASE, name: 'Llavero', priceUsd: 3.5, promoText: TEXTO }, 'OWNER');
     expect(prisma.storeProduct.create.mock.calls[0][0].data.promoText).toBe(TEXTO);
   });
 
   it('al crear sin texto queda en null', async () => {
     const { prisma, service } = makeDeps();
-    await service.create(ORG, { ...BASE, name: 'Llavero', priceUsd: 3.5 });
+    await service.create(ORG, { ...BASE, name: 'Llavero', priceUsd: 3.5 }, 'OWNER');
     expect(prisma.storeProduct.create.mock.calls[0][0].data.promoText).toBeNull();
   });
 
   it('al actualizar guarda el texto, y null lo borra', async () => {
     const { prisma, service } = makeDeps();
-    await service.update(ORG, 'sp1', { ...BASE, name: 'Llavero', priceUsd: 10, promoText: TEXTO });
+    await service.update(ORG, 'sp1', { ...BASE, name: 'Llavero', priceUsd: 10, promoText: TEXTO }, 'OWNER');
     expect(prisma.storeProduct.update.mock.calls[0][0].data.promoText).toBe(TEXTO);
-    await service.update(ORG, 'sp1', { ...BASE, name: 'Llavero', priceUsd: 10, promoText: null });
+    await service.update(ORG, 'sp1', { ...BASE, name: 'Llavero', priceUsd: 10, promoText: null }, 'OWNER');
     expect(prisma.storeProduct.update.mock.calls[1][0].data.promoText).toBeNull();
   });
 
   it('actualizar sin mandar el texto NO lo toca', async () => {
     const { prisma, service } = makeDeps();
-    await service.update(ORG, 'sp1', { ...BASE, name: 'Llavero', priceUsd: 10 });
+    await service.update(ORG, 'sp1', { ...BASE, name: 'Llavero', priceUsd: 10 }, 'OWNER');
     expect(prisma.storeProduct.update.mock.calls[0][0].data).not.toHaveProperty('promoText');
   });
 
@@ -507,5 +507,35 @@ describe('texto de promoción (privado, del panel)', () => {
     prisma.storeProduct.findFirst.mockResolvedValue({ ...FICHA, promoText: TEXTO } as never);
     const ficha = await service.get(ORG, 'sp1');
     expect(ficha.promoText).toBe(TEXTO);
+  });
+});
+
+describe('lo que el rol no alcanza no se escribe (2026-12-12)', () => {
+  const publicada = () => {
+    const deps = makeDeps();
+    deps.prisma.storeProduct.findFirst.mockImplementation(({ where }: { where: Record<string, unknown> }) =>
+      Promise.resolve(where.slug ? null : { ...FICHA, visible: true }),
+    );
+    return deps;
+  };
+
+  it('un Operador no cambia el precio de una publicada', async () => {
+    const { prisma, service } = publicada();
+    await expect(service.update(ORG, 'sp1', { priceUsd: 999 }, 'OPERATOR')).rejects.toThrow(ForbiddenException);
+    expect(prisma.storeProduct.update).not.toHaveBeenCalled();
+  });
+
+  it('un Operador sí le cambia el texto', async () => {
+    const { prisma, service } = publicada();
+    await service.update(ORG, 'sp1', { summary: 'Nuevo' }, 'OPERATOR');
+    expect(prisma.storeProduct.update).toHaveBeenCalled();
+  });
+
+  it('lo que crea un Operador nace en borrador aunque pida publicarlo', async () => {
+    const { prisma, service } = makeDeps();
+    await service.create(ORG, { ...BASE, name: 'Nuevo', priceUsd: 8, visible: true }, 'OPERATOR');
+    const { data } = prisma.storeProduct.create.mock.calls[0][0];
+    expect(data.visible).toBe(false);
+    expect(data.publishedAt).toBeNull();
   });
 });

@@ -151,7 +151,7 @@ function pedidos(status: Estado, metodo: 'addPayment' | 'removePayment', viejo =
     escribe: metodo === 'addPayment' ? payment.create : payment.delete,
     llamar: (fecha, confirmo) =>
       metodo === 'addPayment'
-        ? s.addPayment(ORG, 'p1', { date: fecha, amount: 5, confirmoConciliacion: confirmo } as never)
+        ? s.addPayment(ORG, 'p1', { date: fecha, amount: 5, confirmoConciliacion: confirmo } as never, 'OWNER')
         : s.removePayment(ORG, 'p1', 'x1', confirmo),
   };
 }
