@@ -32,7 +32,7 @@ import {
   type StoreProductUpdateDto,
   type StoreReorderDto,
 } from '@calc3d/shared';
-import { Permiso } from '../permisos/decoradores';
+import { Entidad, Permiso } from '../permisos/decoradores';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { RecostService } from './recost.service';
@@ -105,6 +105,7 @@ export class StoreController {
     return this.service.list(user.organizationId);
   }
 
+  @Entidad('storeProduct')
   @Permiso('store.product.create')
   @Post('products')
   create(
@@ -130,6 +131,7 @@ export class StoreController {
     return this.service.get(user.organizationId, id);
   }
 
+  @Entidad('storeProduct')
   @Permiso('store.product.update')
   @Patch('products/:id')
   update(
@@ -140,6 +142,7 @@ export class StoreController {
     return this.service.update(user.organizationId, id, dto, user.role);
   }
 
+  @Entidad('storeProduct')
   @Permiso('store.product.delete')
   @Delete('products/:id')
   remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
@@ -147,6 +150,7 @@ export class StoreController {
   }
 
   /** Paso 1 de la subida: URL firmada para mandar el archivo directo a R2. */
+  @Entidad('storeProduct')
   @Permiso('store.product.update')
   @Post('products/:id/images/upload-url')
   uploadUrl(
@@ -158,6 +162,7 @@ export class StoreController {
   }
 
   /** Paso 2: registrar la foto ya subida (verificada contra el almacenamiento). */
+  @Entidad('storeProduct')
   @Permiso('store.product.update')
   @Post('products/:id/images')
   confirmImage(
@@ -168,6 +173,7 @@ export class StoreController {
     return this.service.confirmImage(user.organizationId, id, dto);
   }
 
+  @Entidad('storeProduct')
   @Permiso('store.product.update')
   @Patch('products/:id/images/reorder')
   reorderImages(
@@ -178,6 +184,7 @@ export class StoreController {
     return this.service.reorderImages(user.organizationId, id, dto.ids);
   }
 
+  @Entidad('storeProduct')
   @Permiso('store.product.update')
   @Delete('products/:id/images/:imageId')
   removeImage(

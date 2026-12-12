@@ -89,6 +89,17 @@ describe('Reglas de un producto por rol', () => {
     ).not.toThrow();
   });
 
+  it('una opción gratis en un grupo obligatorio donde todas tienen recargo sí baja el precio', () => {
+    const todasConRecargo = {
+      ...publicado,
+      optionGroups: [{ id: 'g1', required: true, options: [{ id: 'grande', priceDeltaUsd: decimal(1.5) }] }],
+    };
+    expect(operador({ optionGroups: grupo([GRANDE]) }, todasConRecargo)).not.toThrow();
+    expect(
+      operador({ optionGroups: grupo([GRANDE, { value: 'Gratis', priceDeltaUsd: 0 }]) }, todasConRecargo),
+    ).toThrow(PRECIO);
+  });
+
   it('en un borrador el precio es libre', () => {
     expect(operador({ priceUsd: 9 }, { ...publicado, visible: false })).not.toThrow();
   });

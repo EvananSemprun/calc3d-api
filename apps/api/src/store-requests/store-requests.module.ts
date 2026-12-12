@@ -12,7 +12,7 @@ import {
 import { ProxyThrottlerGuard } from '../auth/throttler-proxy.guard';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
-import { Permiso, Publica } from '../permisos/decoradores';
+import { Entidad, Permiso, Publica } from '../permisos/decoradores';
 import { StoreRequestsService } from './store-requests.service';
 
 /**
@@ -53,6 +53,7 @@ export class StoreRequestsPublicController {
 }
 
 /** Bandeja en el panel. Todo acá exige sesión y va scopeado por organización. */
+@Entidad('storeRequest')
 @Controller('store/requests')
 export class StoreRequestsController {
   constructor(private readonly service: StoreRequestsService) {}

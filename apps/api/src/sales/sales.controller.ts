@@ -9,11 +9,12 @@ import {
   type SaleCreateDto,
   type SaleUpdateDto,
 } from '@calc3d/shared';
-import { Permiso } from '../permisos/decoradores';
+import { Entidad, Permiso } from '../permisos/decoradores';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { SalesService } from './sales.service';
 
+@Entidad('sale')
 @Controller('sales')
 export class SalesController {
   constructor(private readonly service: SalesService) {}

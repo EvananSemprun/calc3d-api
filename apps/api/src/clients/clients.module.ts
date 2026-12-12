@@ -20,7 +20,7 @@ import {
   type ClientUpdateDto,
   type OrderLine,
 } from '@calc3d/shared';
-import { Permiso } from '../permisos/decoradores';
+import { Entidad, Permiso } from '../permisos/decoradores';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { PrismaService } from '../prisma/prisma.service';
@@ -90,6 +90,7 @@ export class ClientsService {
   }
 }
 
+@Entidad('client')
 @Controller('clients')
 export class ClientsController {
   constructor(private readonly service: ClientsService) {}

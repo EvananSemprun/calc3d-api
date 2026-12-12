@@ -2,10 +2,11 @@ import { Body, Controller, Get, HttpCode, HttpStatus, Module, Param, Post } from
 import { ApiTokenCrearSchema, type ApiTokenCrearDto } from '@calc3d/shared';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
-import { Permiso, SoloDueno } from '../permisos/decoradores';
+import { Entidad, Permiso, SoloDueno } from '../permisos/decoradores';
 import { ApiTokensService } from './api-tokens.service';
 
 @SoloDueno()
+@Entidad('apiToken')
 @Controller('api-tokens')
 export class ApiTokensController {
   constructor(private readonly service: ApiTokensService) {}

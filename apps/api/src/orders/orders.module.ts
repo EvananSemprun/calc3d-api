@@ -35,7 +35,7 @@ import {
   type RangoQueryDto,
 } from '@calc3d/shared';
 import { Prisma } from '@prisma/client';
-import { Permiso } from '../permisos/decoradores';
+import { Entidad, Permiso } from '../permisos/decoradores';
 import { exigirAbonoPermitido, exigirReglasDeEncargo } from '../permisos/reglas-de-encargo';
 import type { Rol } from '@calc3d/shared';
 import { CurrentUser, type AuthUser } from '../common/auth-user';
@@ -409,6 +409,7 @@ function firmaDeLinea(l: OrderLineDto): string {
   return JSON.stringify([l.productId, (l.options ?? []).map((o) => [o.grupo, o.valor])]);
 }
 
+@Entidad('order')
 @Controller('orders')
 export class OrdersController {
   constructor(

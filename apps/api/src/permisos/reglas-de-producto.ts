@@ -39,11 +39,15 @@ const recargos = (
   }[],
 ) =>
   grupos
-    .flatMap((g) =>
-      g.options
-        .filter((o) => Number(o.priceDeltaUsd ?? 0) !== 0)
-        .map((o) => `${g.id}|${g.required === true}|${o.id}|${Number(o.priceDeltaUsd)}`),
-    )
+    .flatMap((g) => {
+      const montos = g.options.map((o) => Number(o.priceDeltaUsd ?? 0));
+      const conRecargo = g.options
+        .map((o, i) => `${g.id}|${g.required === true}|${o.id}|${montos[i]}`)
+        .filter((_, i) => montos[i] !== 0);
+      // En un grupo obligatorio, el recargo más chico se paga siempre.
+      const piso = g.required ? Math.min(...montos) : 0;
+      return piso ? [...conRecargo, `${g.id}|piso|${piso}`] : conRecargo;
+    })
     .sort();
 
 /**
