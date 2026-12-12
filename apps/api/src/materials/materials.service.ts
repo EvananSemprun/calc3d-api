@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { monthKey, purchaseCostPerRoll, stockTotal, type MaterialCorrectionDto, type MaterialStatus, type MaterialStatusBatchDto, type MaterialStatusUpdateDto, type UnionVista, type UnirFichaDto } from '@calc3d/shared';
 import { costeoUsaFicha, rechazoDeBorrado, tieneHistorial } from '../common/borrar-ficha';
