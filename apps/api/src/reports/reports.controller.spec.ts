@@ -280,7 +280,7 @@ describe('Excel — la hoja Resumen no rehace el resultado', () => {
     };
     // El servicio REAL del Dashboard; solo el consumo (otra clase, con sus propios tests) va de stub.
     const detalle = {
-      consumo: 0, filamentoEnEstante, mesesCompletos: [], mesesSinContar: [], mesesConConsumoNegativo: [], ajustePorMedicion: 0,
+      consumo: 0, filamentoEnEstante, mesesCompletos: [], mesesSinContar: [], compradoSinContar: 0, ultimoCierre: null, mesesConConsumoNegativo: [], ajustePorMedicion: 0,
     };
     const resultado = new ResultadoDeOperacionService(prisma as never, { detalleDeRango: async () => detalle } as never);
     const service = new ReportsService(

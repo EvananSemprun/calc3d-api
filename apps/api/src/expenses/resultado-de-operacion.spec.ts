@@ -151,6 +151,32 @@ describe('GET /expenses/resultado', () => {
     expect(r.mesesSinContar).toEqual(['2026-11']);
   });
 
+  /**
+   * El pie del Dashboard dice las DOS partes del estante: lo comprado sin conteo y
+   * lo que quedó al último cierre. $70 = $30 de noviembre + $40 del cierre de octubre.
+   */
+  it('separa lo comprado sin conteo de lo que quedó al cierre', async () => {
+    const r = await armar().resultado.resultado(ORG);
+
+    expect(r.filamentoEnEstante).toBe(70);
+    expect(r.compradoSinContar).toBe(30);
+    expect(r.ultimoCierre).toBe('2026-10');
+  });
+
+  it('con todo el rango contado no hay compras sin contar', async () => {
+    const r = await armar().resultado.resultado(ORG, '2026-09-01', '2026-10-31');
+
+    expect(r.compradoSinContar).toBe(0);
+    expect(r.ultimoCierre).toBe('2026-10');
+  });
+
+  it('un tramo de un mes YA cerrado también cuenta como sin contar, pero el último cierre lo delata', async () => {
+    const r = await armar().resultado.resultado(ORG, '2026-09-05', '2026-09-15');
+
+    expect(r.compradoSinContar).toBe(20);
+    expect(r.ultimoCierre).toBe('2026-10');
+  });
+
   it('un mes sin conteo (septiembre) lo absorbe el cierre de octubre: no queda suelto si octubre entra', async () => {
     const r = await armar({ sinSeptiembre: true }).resultado.resultado(ORG, '2026-09-01', '2026-10-31');
 

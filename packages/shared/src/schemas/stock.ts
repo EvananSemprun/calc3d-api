@@ -322,12 +322,24 @@ export interface FilamentPurchaseInvoice {
   /**
    * Lo que cuesta la factura entera (`invoiceTotals(...).total`).
    *
-   * Lo usa el **prorrateo** del pie del KPI de Gastos (`repartoDePagadores`):
-   * sin el total no hay forma de saber qué parte del saldo le toca a los
-   * gastos de esta factura que caen en el periodo. La pantalla de Compras no
-   * lo muestra: ahí el saldo se dice entero y de la factura.
+   * ⚠️ Ya NO es el denominador del pie del KPI de Gastos (hasta shared 0.115.0
+   * lo era): incluye mercadería que no llegó. Ver `valorRecibido` y `deuda`.
    */
   total: number;
+  /**
+   * Lo que vale la mercadería que YA llegó (`invoiceTotals(...).valorRecibido`).
+   * Es la suma de los gastos de esta factura: cada recepción ES un gasto.
+   */
+  valorRecibido: number;
+  /**
+   * Lo recibido y todavía no pagado (`invoiceTotals(...).deuda`): el mismo
+   * número que suman Deuda y Caja.
+   *
+   * ⚠️ **No es `saldo`**, que incluye lo pedido que no llegó. El pie del KPI de
+   * Gastos prorratea ESTE: un gasto existe solo cuando la mercadería llegó, así
+   * que repartirle un saldo con mercadería pendiente le imputaba deuda de más.
+   */
+  deuda: number;
   /** Cuántas líneas tiene la factura. Con más de 1, `saldo` NO es de este rollo. */
   lineas: number;
   /**

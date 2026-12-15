@@ -20,6 +20,18 @@ export interface ResultadoDeOperacion {
   utilidad: number;
   /** Lo comprado en el rango que todavía no se consumió: ya está restado de `gastosOperativos`. */
   filamentoEnEstante: number;
+  /**
+   * De `filamentoEnEstante`, lo COMPRADO en los meses de `mesesSinContar`: la
+   * parte cuyo consumo no se conoce. El resto (`filamentoEnEstante −
+   * compradoSinContar`) es lo que quedó de los meses que sí se contaron.
+   */
+  compradoSinContar: number;
+  /**
+   * El último mes con conteo cerrado (AAAA-MM), de toda la historia; `null` si
+   * nunca se cerró ninguno. Distingue un mes «todavía sin conteo» de uno ya
+   * contado que el rango elegido solo toma en parte.
+   */
+  ultimoCierre: string | null;
   /** Meses cerrados que caen ENTEROS dentro del rango (AAAA-MM): los únicos cuyo consumo se conoce. */
   mesesCompletos: string[];
   /**

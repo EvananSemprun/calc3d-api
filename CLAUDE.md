@@ -813,6 +813,19 @@ en el repo web: se sobrescribe al sincronizar.
       ventas `ENCARGO` + abonos, mostrador = ventas `COUNTER`, y el total da
       ventas + abonos clavado — **los abonos nunca se convierten en `Sale`**.
       Si aparece una tercera pantalla que compare canales, usa esa función.
+      Pasó el 2026-12-14: las tarjetas y «Ingresos por mes» del Dashboard sumaban
+      a mano y ponían los $1.323 del histórico en mostrador.
+    - ⚠️ **DASHBOARD: CUÁNTO FALTA PAGAR Y QUÉ FILAMENTO NO SE RESTA (2026-12-14,
+      shared 0.116.0, sin migración).** Cambia la forma de dos respuestas: **la
+      API se despliega antes que el panel**.
+      - `FilamentPurchaseInvoice` ganó `valorRecibido` y `deuda`, y
+        `repartoDePagadores` reparte con esos dos. Los gastos de una factura nacen
+        al RECIBIR, así que suman `valorRecibido`: prorratear contra `total` y
+        `saldo` contaba como «sin pagar» parte de lo que todavía no llegó.
+        `notaDePagador` sigue con `saldo` a propósito (habla de la factura entera).
+      - `/expenses/resultado` ganó `compradoSinContar` (compras del rango en meses
+        sin consumo deducible) y `ultimoCierre`. `filamentoEnEstante −
+        compradoSinContar` es lo que quedó de los meses contados.
   - **Re-sincronización del Excel** (`prisma/sincronizar-excel.mjs`): los
     `import-*.mjs` son de carga INICIAL y fallan si ya hay datos; este compara
     contra la base y escribe **solo la diferencia**, así que se corre cada vez
@@ -2397,7 +2410,8 @@ en el repo web: se sobrescribe al sincronizar.
       porque la leen DOS servicios (`FilamentService` y `ExpensesService`).
     - ⚠️ **El prorrateo es una CONVENCIÓN declarada**, como `filamentShare` en
       `cash.ts`: a cada gasto nacido de una factura se le imputa
-      `su monto × (saldo ÷ total de la factura)`. Un abono de $60 contra una
+      `su monto × (deuda ÷ valorRecibido de la factura)` (hasta el 2026-12-14,
+      `saldo ÷ total`, que contaba como sin pagar lo que no había llegado). Un abono de $60 contra una
       factura de cuatro líneas no "fue" a una línea concreta. Con facturas de
       una sola cosa —lo normal acá— el reparto es exacto.
     - ⚠️ **`caja` es el RESIDUO** (`total − deBolsillo − sinPagar`), no una
@@ -2405,7 +2419,7 @@ en el repo web: se sobrescribe al sincronizar.
       la confianza en los dos números. Medido en la base real: $2.558,15 =
       $1.817,32 + $740,83.
     - ⚠️ **No hace falta agrupar por factura, y el intento de hacerlo era
-      CÓDIGO MUERTO**: `Σ monto × (saldo ÷ total)` da lo mismo agrupado que
+      CÓDIGO MUERTO**: `Σ monto × (deuda ÷ valorRecibido)` da lo mismo agrupado que
       suelto. Se escribió con un `Map` por id y la verificación por mutación lo
       destapó —desarmarlo no tumbaba un solo test—. Lo que sí hay que no hacer
       es sumar `invoice.saldo` fila por fila (daría $160 de una factura de

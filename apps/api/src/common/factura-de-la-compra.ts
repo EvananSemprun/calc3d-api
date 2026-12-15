@@ -162,6 +162,9 @@ export function facturaDeLaCompra(f: FacturaCruda | null | undefined): FilamentP
     id: f.id,
     saldo: totals.saldo,
     total: totals.total,
+    // ⚠️ La MISMA `deuda` que suman Deuda y Caja: lo recibido sin pagar.
+    valorRecibido: totals.valorRecibido,
+    deuda: totals.deuda,
     lineas: f.lines.length,
     abonado,
     bolsillos,

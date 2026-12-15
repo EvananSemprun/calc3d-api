@@ -52,6 +52,8 @@ export class ResultadoDeOperacionService {
       mesesCompletos: detalle.mesesCompletos,
       tramosSueltos: detalle.mesesSinContar.length > 0,
       mesesSinContar: detalle.mesesSinContar,
+      compradoSinContar: detalle.compradoSinContar,
+      ultimoCierre: detalle.ultimoCierre,
       mesesConConsumoNegativo: detalle.mesesConConsumoNegativo,
       ajustePorMedicion: detalle.ajustePorMedicion,
     };

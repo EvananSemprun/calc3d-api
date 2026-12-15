@@ -159,6 +159,21 @@ describe('facturaDeLaCompra · de dónde salió cada abono', () => {
     expect(f?.bolsillos).toEqual(['Evanan', 'Socio']);
   });
 
+  /**
+   * Lo recibido y lo que se debe salen de `invoiceTotals`, como en Deuda y Caja.
+   * Es la forma de la factura 7 de producción: $175 pedidos, $25 recibidos, $15 abonados.
+   */
+  it('separa lo que se DEBE (recibido sin pagar) del saldo de la factura entera', () => {
+    const f = facturaDeLaCompra(
+      factura([abono(15)], [linea(), { quantity: 6, unitPrice: 25, received: 0, expenses: [] }]),
+    );
+
+    expect(f?.total).toBe(175);
+    expect(f?.saldo).toBe(160);
+    expect(f?.valorRecibido).toBe(25);
+    expect(f?.deuda).toBe(10);
+  });
+
   it('sin factura no hay nada que decir', () => {
     expect(facturaDeLaCompra(null)).toBeNull();
   });

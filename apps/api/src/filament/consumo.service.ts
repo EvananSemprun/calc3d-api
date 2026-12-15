@@ -42,6 +42,10 @@ export interface DetalleDeConsumoEnRango extends ConsumoEnRango {
   mesesCompletos: string[];
   /** Los meses del rango (AAAA-MM) cuyo filamento NO entró en el número. Vacío = el rango está entero cubierto. */
   mesesSinContar: string[];
+  /** Lo comprado en esos meses (dentro del rango). Es parte de `filamentoEnEstante`. */
+  compradoSinContar: number;
+  /** El último mes con conteo cerrado, de toda la historia. `null` = ninguno. */
+  ultimoCierre: string | null;
   /** Suma de los ajustes de los meses contados: valor de rollos que recién se pesaron, no plata nueva. */
   ajustePorMedicion: number;
 }
@@ -224,15 +228,23 @@ export class ConsumoService {
     // SIGUIENTE, un límite EXCLUSIVO; acá `hasta` es el último día que el
     // llamador quiere ver, INCLUSIVO. Unificarlas corre una compra de día 1 de
     // un mes al anterior.
-    const comprado = compras
-      .filter((c) => (desde === null || c.date >= desde) && (hasta === null || c.date <= hasta))
-      .reduce((s, c) => s.plus(c.amount), D(0));
+    const enElRango = compras.filter(
+      (c) => (desde === null || c.date >= desde) && (hasta === null || c.date <= hasta),
+    );
+    const comprado = enElRango.reduce((s, c) => s.plus(c.amount), D(0));
     const completos = adentro.map((c) => c.mes);
+    const sinContar = mesesSinContar(meses.map((m) => m.mes), completos, compras, desde, hasta);
+    const compradoSinContar = enElRango
+      .filter((c) => sinContar.includes(monthKey(c.date)))
+      .reduce((s, c) => s.plus(c.amount), D(0));
     return {
       consumo: toMoney(consumo),
       filamentoEnEstante: toMoney(comprado.minus(consumo)),
       mesesCompletos: completos,
-      mesesSinContar: mesesSinContar(meses.map((m) => m.mes), completos, compras, desde, hasta),
+      mesesSinContar: sinContar,
+      compradoSinContar: toMoney(compradoSinContar),
+      // El penúltimo tramo: el último de la cadena siempre es el abierto.
+      ultimoCierre: meses.at(-2)?.mes ?? null,
       ajustePorMedicion: toMoney(adentro.reduce((s, c) => s.plus(c.ajuste), D(0))),
       // ⚠️ ALARMA, no tope. Un consumo negativo no existe: es un conteo mal
       // tipeado (un dígito de más en los sellados) que de otro modo FABRICARÍA

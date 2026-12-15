@@ -837,6 +837,8 @@ describe('Compras de filamento', () => {
       id: 'f1',
       saldo: 10,
       total: 25,
+      valorRecibido: 25,
+      deuda: 10,
       lineas: 1,
       abonado: { total: 15, bolsillo: 0, saldoAFavor: 0, prestamista: 0 },
       bolsillos: [],

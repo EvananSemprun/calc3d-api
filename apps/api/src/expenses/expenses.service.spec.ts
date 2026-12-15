@@ -979,6 +979,8 @@ describe('ExpensesService — la factura de la que nació cada gasto', () => {
       id: 'f1',
       saldo: 10,
       total: 25,
+      valorRecibido: 25,
+      deuda: 10,
       lineas: 1,
       // Lo abonado salió todo de la caja: es el caso normal y el único que
       // había en producción cuando esto se escribió.
@@ -989,8 +991,8 @@ describe('ExpensesService — la factura de la que nació cada gasto', () => {
   });
 
   /**
-   * ⚠️ El pie del KPI PRORRATEA el saldo con `total` y agrupa por `id`: sin
-   * esos dos campos la misma factura se contaría una vez por línea.
+   * ⚠️ El pie del KPI PRORRATEA `deuda` contra `valorRecibido`: sin esos dos
+   * campos la misma factura se contaría una vez por línea.
    */
   it('una factura de varias líneas viaja con su total y su número de líneas', async () => {
     prisma.expense.findMany.mockResolvedValue([
@@ -1013,6 +1015,8 @@ describe('ExpensesService — la factura de la que nació cada gasto', () => {
       id: 'f9',
       saldo: 40,
       total: 100,
+      valorRecibido: 100,
+      deuda: 40,
       lineas: 4,
       abonado: { total: 60, bolsillo: 0, saldoAFavor: 0, prestamista: 0 },
       bolsillos: [],

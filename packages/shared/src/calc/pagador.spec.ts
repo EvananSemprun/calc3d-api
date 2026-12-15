@@ -38,6 +38,10 @@ const factura = (
   const base = { id: 'f1', saldo: 10, total: 25, lineas: 1, ...over };
   return {
     ...base,
+    // Por defecto la mercadería llegó TODA: lo recibido es el total y la deuda
+    // es el saldo. Un test con algo por llegar los pasa explícitos.
+    valorRecibido: over.valorRecibido ?? base.total,
+    deuda: over.deuda ?? base.saldo,
     // Por defecto **lo abonado salió todo de la caja**, que es el caso normal
     // y lo que la app suponía de TODAS las facturas hasta shared 0.50.0. Un
     // test que quiera otro origen lo pasa explícito.
@@ -232,7 +236,36 @@ describe('repartoDePagadores', () => {
     expect(r.caja).toBe(25);
   });
 
-  it('una factura con el total en cero no inventa una fracción', () => {
+  /**
+   * ⚠️ **LO QUE NO LLEGÓ NO SE DEBE** (2026-12-14). La factura 7 de StratoFill
+   * vale $175, se abonaron $15 y llegaron $25. El pie repartía su SALDO ($160 de
+   * $175) y le imputaba $22,86 a lo recibido; lo que se debe son $10, que es lo
+   * que dicen Deuda y Caja (`invoiceTotals(...).deuda`).
+   */
+  it('«sin pagar» cuenta solo lo RECIBIDO y no pagado: facturas 6 y 7 de producción', () => {
+    const f7 = factura({ id: 'f7', saldo: 160, total: 175, valorRecibido: 25, deuda: 10, lineas: 7 });
+    const f6 = factura({ id: 'f6', saldo: 60, total: 60, lineas: 3 });
+    const r = repartoDePagadores([
+      gasto(25, { invoice: f7 }),
+      gasto(20, { invoice: f6 }),
+      gasto(20, { invoice: f6 }),
+      gasto(20, { invoice: f6 }),
+    ]);
+
+    expect(r.sinPagar).toBe(70);
+    expect(r.caja).toBe(15); // los $15 abonados a la 7
+    expect(r.total).toBe(85);
+  });
+
+  it('con algo por llegar y lo recibido ya cubierto por el abono, no falta pagar nada', () => {
+    const f = factura({ saldo: 60, total: 100, valorRecibido: 25, deuda: 0, lineas: 4 });
+    const r = repartoDePagadores([gasto(25, { invoice: f })]);
+
+    expect(r.sinPagar).toBe(0);
+    expect(r.caja).toBe(25);
+  });
+
+  it('una factura con lo recibido en cero no inventa una fracción', () => {
     const r = repartoDePagadores([
       gasto(25, { invoice: factura({ id: 'f3', saldo: 5, total: 0, lineas: 1 }) }),
     ]);

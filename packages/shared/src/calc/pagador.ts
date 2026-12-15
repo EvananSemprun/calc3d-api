@@ -173,16 +173,22 @@ export interface RepartoDePagadores {
  * confianza en los dos números. Sumando las tres por separado, un redondeo las
  * dejaría peleadas.
  *
- * ⚠️ **EL SALDO DE UNA FACTURA SE PRORRATEA, Y ESO ES UNA CONVENCIÓN, NO UN
+ * ⚠️ **LA DEUDA DE UNA FACTURA SE PRORRATEA, Y ESO ES UNA CONVENCIÓN, NO UN
  * HECHO** — la misma de `RepartoDeCompra` en `cash.ts`. Un abono de $60 contra
  * una factura de cuatro líneas no "fue" a una línea concreta: para poder decir
  * qué parte de los gastos de ESTE periodo quedó sin pagar, a cada factura se le
- * imputa `lo suyo en el periodo × (saldo ÷ total de la factura)`. Con facturas
- * de una sola cosa —lo normal en este negocio— el reparto es exacto. La
- * pantalla de Compras **no prorratea nada**: ahí el saldo se dice entero y de
- * la factura, que es el hecho.
+ * imputa `lo suyo en el periodo × (deuda ÷ valor recibido de la factura)`. Con
+ * toda la mercadería recibida en el periodo el reparto es exacto. La pantalla de
+ * Compras **no prorratea nada**: ahí el saldo se dice entero y de la factura,
+ * que es el hecho.
  *
- * Como `saldo ≤ total`, lo imputado nunca pasa de lo que esa factura aportó al
+ * ⚠️ **ES LA DEUDA, NO EL SALDO** (2026-12-14). Hasta shared 0.115.0 se repartía
+ * `saldo ÷ total`, que incluye lo pedido que no llegó: con $15 abonados y $25
+ * recibidos de una factura de $175, el pie decía $22,86 sin pagar donde Deuda y
+ * Caja dicen $10. Un gasto nace al RECIBIR, así que su deuda se mide contra lo
+ * recibido. Las dos cifras salen de `invoiceTotals`; acá no se recalculan.
+ *
+ * Como `deuda ≤ valorRecibido`, lo imputado nunca pasa de lo que esa factura aportó al
  * periodo, así que las tres partes siempre son ≥ 0.
  *
  * ⚠️ **Una factura de varias líneas no cuenta su saldo una vez por línea**:
@@ -210,21 +216,21 @@ export function repartoDePagadores(gastos: GastoParaPagador[]): RepartoDePagador
     total = total.plus(monto);
 
     if (g.invoice) {
-      // ⚠️ **Cada gasto lleva SOLO su parte del saldo**, que es lo que impide
-      // que una factura de cuatro líneas cuente su saldo cuatro veces ($160
+      // ⚠️ **Cada gasto lleva SOLO su parte de la deuda**, que es lo que impide
+      // que una factura de cuatro líneas la cuente cuatro veces ($160
       // sin pagar de un total de $100). Por eso no hace falta agrupar por
       // factura: la fracción ya reparte. Se escribió con un `Map` por id y la
       // verificación por mutación lo destapó —desarmar la agrupación no
-      // tumbaba un solo test, porque `Σ monto × (saldo ÷ total)` da lo mismo
+      // tumbaba un solo test, porque `Σ monto × fracción` da lo mismo
       // agrupado que suelto—. Código muerto donde se decide un número que el
       // dueño va a leer como plata es peor que no tenerlo: parece una guarda.
       //
-      // Una factura sin total (o con el total en cero) no tiene fracción
-      // posible: no se inventa una. Con `saldo` en 0 no hay nada que imputar.
-      if (g.invoice.total <= 0) continue;
+      // Una factura sin nada recibido de valor no tiene fracción posible: no se
+      // inventa una. Con `deuda` en 0 no hay nada que imputar.
+      if (g.invoice.valorRecibido <= 0) continue;
 
       const f = g.invoice;
-      const fraccionSinPagar = Math.min(f.saldo / f.total, 1);
+      const fraccionSinPagar = Math.min(f.deuda / f.valorRecibido, 1);
       if (fraccionSinPagar > 0) sinPagar = sinPagar.plus(monto.times(fraccionSinPagar));
 
       // ⚠️ **DE DÓNDE SALIÓ LO QUE SÍ SE ABONÓ** (2026-10-11). Hasta acá todo
