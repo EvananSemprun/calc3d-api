@@ -404,6 +404,38 @@ export type StoreBannerCreateDto = z.infer<typeof StoreBannerCreateSchema>;
 export const StoreBannerUpdateSchema = StoreBannerCreateSchema;
 export type StoreBannerUpdateDto = z.infer<typeof StoreBannerUpdateSchema>;
 
+// ----- Trabajos entregados -----
+
+/**
+ * La vitrina de lo que el negocio YA hizo (2026-12-19): una foto real, qué era, para
+ * quién y, si el cliente lo permitió, su frase. Se carga en el panel y la tienda lo lee
+ * en vivo.
+ *
+ * - **Sin foto no hay trabajo**: es lo único que prueba que existió.
+ * - `productId` es OPCIONAL: «si te gustó, pídelo» lleva a esa ficha. Sin producto, la
+ *   tienda ofrece cotizar algo así. El servidor valida que sea de la organización.
+ * - La posición NO viaja acá: la pone el servidor al crear y se cambia con el reorden.
+ */
+export const StoreTrabajoCreateSchema = z.object({
+  titulo: z.string().trim().min(1, 'Di qué era el trabajo').max(120),
+  /** «Una cafetería de Maracaibo», «un regalo de cumpleaños». NUNCA datos personales. */
+  paraQuien: z.string().trim().max(120).nullable().optional(),
+  /** Lo que dijo el cliente. Solo con su permiso. */
+  frase: z.string().trim().max(300).nullable().optional(),
+  /** Clave del objeto en R2 (ya subido vía URL firmada). */
+  imageKey: z.string().min(1, 'Falta la foto').max(200),
+  productId: z.string().min(1).max(60).nullable().optional(),
+  visible: z.boolean().default(true),
+});
+export type StoreTrabajoCreateDto = z.infer<typeof StoreTrabajoCreateSchema>;
+
+/**
+ * El panel manda el trabajo ENTERO, como el banner: con un PATCH parcial, apagar un
+ * trabajo desde la tarjeta y editarlo desde el formulario serían dos contratos.
+ */
+export const StoreTrabajoUpdateSchema = StoreTrabajoCreateSchema;
+export type StoreTrabajoUpdateDto = z.infer<typeof StoreTrabajoUpdateSchema>;
+
 // ----- Colección principal de la portada -----
 
 export const StoreCollectionVerTodoSchema = z.enum(['CATEGORIA', 'COLECCION', 'NONE']);

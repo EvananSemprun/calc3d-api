@@ -120,6 +120,19 @@ interface PublicProductDetail extends Omit<PublicProductCard, 'image'> {
   optionGroups: PublicOptionGroup[];
 }
 
+/**
+ * Un trabajo entregado, como lo ve la tienda. Lista blanca: ni id, ni clave de R2, ni
+ * posición, ni el id del producto (viaja su SLUG, y solo si está publicado).
+ */
+interface PublicTrabajo {
+  titulo: string;
+  paraQuien: string | null;
+  frase: string | null;
+  imageUrl: string;
+  /** Adónde lleva «Quiero uno así». null = sin producto: la tienda ofrece cotizar. */
+  productSlug: string | null;
+}
+
 interface PublicBanner {
   /** DÓNDE se muestra. No confundir con `linkType`, que es adónde lleva. */
   kind: 'HERO' | 'TEXTO' | 'CATEGORIA';
@@ -357,6 +370,31 @@ export class StorePublicService {
           linkValue: vivo ? b.linkValue : null,
         };
       }),
+    };
+  }
+
+  /**
+   * Trabajos entregados: solo los visibles, en el orden del panel.
+   *
+   * Un producto que se ocultó o se borró DESPUÉS de asignarlo no se enlaza: el trabajo
+   * sale igual, con `productSlug: null`, y la tienda ofrece cotizar algo así. Publicar
+   * el slug de un borrador llevaría a una ficha que responde «no disponible».
+   */
+  async trabajos(): Promise<{ trabajos: PublicTrabajo[] }> {
+    const organizationId = this.organizationId;
+    const rows = await this.prisma.storeTrabajo.findMany({
+      where: { organizationId, visible: true },
+      orderBy: { position: 'asc' },
+      include: { product: { select: { slug: true, visible: true } } },
+    });
+    return {
+      trabajos: rows.map((t) => ({
+        titulo: t.titulo,
+        paraQuien: t.paraQuien,
+        frase: t.frase,
+        imageUrl: this.storage.publicUrl(t.imageKey),
+        productSlug: t.product?.visible ? t.product.slug : null,
+      })),
     };
   }
 

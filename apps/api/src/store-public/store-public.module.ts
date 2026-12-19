@@ -39,6 +39,12 @@ export class StorePublicController {
     return this.service.banners();
   }
 
+  @Get('trabajos')
+  @Header('Cache-Control', 'public, max-age=60, s-maxage=300')
+  trabajos() {
+    return this.service.trabajos();
+  }
+
   @Get('coleccion')
   @Header('Cache-Control', 'public, max-age=60, s-maxage=300')
   coleccion() {

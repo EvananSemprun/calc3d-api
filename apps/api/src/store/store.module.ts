@@ -18,6 +18,10 @@ import {
   StoreProductCreateSchema,
   StoreProductUpdateSchema,
   StoreReorderSchema,
+  StoreTrabajoCreateSchema,
+  StoreTrabajoUpdateSchema,
+  type StoreTrabajoCreateDto,
+  type StoreTrabajoUpdateDto,
   type StoreBannerCreateDto,
   type StoreBannerUpdateDto,
   type StoreCategoryDto,
@@ -39,6 +43,7 @@ import { RecostService } from './recost.service';
 import { StoreBannersService } from './store-banners.service';
 import { StoreColeccionesService } from './store-colecciones.service';
 import { StoreService } from './store.service';
+import { StoreTrabajosService } from './store-trabajos.service';
 
 /**
  * Administración del catálogo de tienda. TODO acá exige sesión; lo que consume
@@ -50,6 +55,7 @@ export class StoreController {
     private readonly service: StoreService,
     private readonly banners: StoreBannersService,
     private readonly colecciones: StoreColeccionesService,
+    private readonly trabajos: StoreTrabajosService,
   ) {}
 
   // Las rutas literales van ANTES de ':id' para que no las capture como un id.
@@ -251,6 +257,62 @@ export class StoreController {
     return this.banners.remove(user.organizationId, id);
   }
 
+  // ----- Trabajos entregados (rutas literales ANTES de ':id') -----
+
+  /** Paso 1 de la subida: URL firmada para la foto del trabajo. */
+  @Permiso('store.catalog.manage')
+  @Post('trabajos/image/upload-url')
+  trabajoImageUploadUrl(
+    @CurrentUser() user: AuthUser,
+    @Body(new ZodValidationPipe(StoreImageUploadUrlSchema)) dto: StoreImageUploadUrlDto,
+  ) {
+    return this.trabajos.createImageUploadUrl(user.organizationId, dto);
+  }
+
+  @Permiso('store.catalog.manage')
+  @Patch('trabajos/reorder')
+  reorderTrabajos(
+    @CurrentUser() user: AuthUser,
+    @Body(new ZodValidationPipe(StoreReorderSchema)) dto: StoreReorderDto,
+  ) {
+    return this.trabajos.reorder(user.organizationId, dto.ids);
+  }
+
+  @Get('trabajos')
+  listTrabajos(@CurrentUser() user: AuthUser) {
+    return this.trabajos.list(user.organizationId);
+  }
+
+  @Permiso('store.catalog.manage')
+  @Post('trabajos')
+  createTrabajo(
+    @CurrentUser() user: AuthUser,
+    @Body(new ZodValidationPipe(StoreTrabajoCreateSchema)) dto: StoreTrabajoCreateDto,
+  ) {
+    return this.trabajos.create(user.organizationId, dto);
+  }
+
+  @Get('trabajos/:id')
+  getTrabajo(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.trabajos.get(user.organizationId, id);
+  }
+
+  @Permiso('store.catalog.manage')
+  @Patch('trabajos/:id')
+  updateTrabajo(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(StoreTrabajoUpdateSchema)) dto: StoreTrabajoUpdateDto,
+  ) {
+    return this.trabajos.update(user.organizationId, id, dto);
+  }
+
+  @Permiso('store.catalog.manage')
+  @Delete('trabajos/:id')
+  removeTrabajo(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.trabajos.remove(user.organizationId, id);
+  }
+
   // ----- Colecciones de la portada -----
 
   @Get('colecciones')
@@ -304,7 +366,7 @@ export class StoreController {
 
 @Module({
   controllers: [StoreController],
-  providers: [StoreService, RecostService, StoreBannersService, StoreColeccionesService],
+  providers: [StoreService, RecostService, StoreBannersService, StoreColeccionesService, StoreTrabajosService],
   exports: [StoreService, RecostService],
 })
 export class StoreModule {}

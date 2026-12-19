@@ -399,6 +399,36 @@ en el repo web: se sobrescribe al sincronizar.
     - `AttributionChannel` ganó el valor **`STORE`**: sin él los pedidos del
       catálogo caían como "Sin atribuir" y quedaban fuera del ROI por campaña.
     - Regresión (18 tests): `store-requests/store-requests.service.spec.ts`.
+  - **TRABAJOS ENTREGADOS (2026-12-19, shared 0.117.0, migración
+    `20261219100000_trabajos_entregados`, aditiva: una tabla nueva)** — la vitrina de
+    lo que el negocio ya hizo: foto real, qué era, para quién y, con permiso del
+    cliente, su frase. Decisión del dueño (D1 del plan de mejoras de la tienda): se
+    carga en el panel y la tienda lo lee en vivo, sin despliegue.
+    - `StoreTrabajo` + `store/store-trabajos.service.ts`, calcado de los banners: foto
+      en dos pasos bajo `{org}/store/trabajos/`, `position` por índice
+      (`PATCH /store/trabajos/reorder`), `visible`, y el panel manda el trabajo
+      ENTERO en el `PATCH` (no hay endpoint aparte para apagarlo). Las siete rutas
+      van con `store.catalog.manage` (solo Dueño); no se creó una acción nueva.
+    - ⚠️ **El producto asignado es un FK opcional con `SET NULL`**, no un slug como en
+      el banner: borrar el producto le quita el enlace al trabajo y no lo borra. Se
+      valida contra la organización (IDOR, con su hermano alcanzable). **No se exige
+      que esté publicado**: asignar un borrador es legítimo.
+    - ⚠️ **`GET /public/store/trabajos` publica `productSlug` SOLO si el producto está
+      visible**; si no, `null` y el trabajo sale igual (la tienda ofrece cotizar algo
+      así). Lista blanca a mano: `titulo`, `paraQuien`, `frase`, `imageUrl`,
+      `productSlug`. Nunca la clave de R2, el id ni la posición.
+    - ⚠️ **La foto de OTRA carpeta de la misma organización se rechaza** (la clave de
+      un banner no sirve para un trabajo): el prefijo exigido incluye `store/trabajos/`.
+    - `paraQuien` es texto libre: **no van datos personales del cliente**, y la frase
+      solo con su permiso. Eso no lo puede validar el servidor; lo dice el panel.
+    - Regresión: `schemas/store-trabajos.spec.ts` (7), `store/store-trabajos.service.spec.ts`
+      (21) y 7 casos en `store-public.service.spec.ts`; la ruta pública está en la
+      lista de `guard-de-controllers.audit.spec.ts`. Mutaciones medidas en rojo el
+      2026-12-19: producto sin organización **2**, foto sin prefijo **2**, reorder sin
+      organización **1**, `get` sin organización **1**, borrar sin limpiar R2 **1**,
+      cambiar la foto sin borrar la vieja **1**, posición fija **1**, público sin
+      filtrar visibles **1**, público enlazando un producto oculto **1**, foto opcional
+      en el contrato **2**, título sin recortar **1**, frase sin tope **1**.
   - **LA SEMANA DE LA TIENDA (2026-10-12 → 2026-10-16, shared 0.53.0 → 0.58.0)**
     — banners, Flash Sale, precios por cantidad, foto por color y
     personalización del cliente, más dos arreglos de dinero. Documentado el

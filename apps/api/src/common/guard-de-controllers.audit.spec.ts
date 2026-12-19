@@ -40,6 +40,7 @@ const PUBLICOS: Record<string, { motivo: string; rutas: string[]; exigeTope: boo
       'GET /public/store/info',
       'GET /public/store/categories',
       'GET /public/store/banners',
+      'GET /public/store/trabajos',
       'GET /public/store/coleccion',
       'GET /public/store/colecciones',
       'GET /public/store/coleccion/:slug',

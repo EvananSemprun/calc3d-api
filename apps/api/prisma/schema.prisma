@@ -130,6 +130,7 @@ model Organization {
   storeProducts    StoreProduct[]
   storeCategories  StoreCategory[]
   storeBanners     StoreBanner[]
+  storeTrabajos    StoreTrabajo[]
   storeCollections StoreCollection[]
   campaigns        Campaign[]
   storeRequests    StoreRequest[]
@@ -1026,6 +1027,7 @@ model StoreProduct {
   optionGroups         StoreOptionGroup[]
   collectionItems      StoreCollectionItem[]
   collectionExclusions StoreCollectionExclusion[]
+  trabajos             StoreTrabajo[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1898,4 +1900,33 @@ model PurchaseInvoicePayment {
   @@index([invoiceId])
   @@index([organizationId])
   @@index([tomadoDeFacturaId])
+}
+
+/// Trabajos entregados: la vitrina de lo que el negocio ya hizo. Una foto real, qué era,
+/// para quién y, con permiso del cliente, su frase. La tienda lo lee en vivo.
+model StoreTrabajo {
+  id             String       @id @default(cuid())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organizationId String
+
+  titulo    String
+  paraQuien String?
+  frase     String?
+  /// Clave del objeto en R2, nunca la URL.
+  imageKey  String
+
+  /// Producto de la tienda al que lleva «Quiero uno así». `SetNull`: borrar el producto
+  /// no borra el trabajo, solo le quita el enlace.
+  product   StoreProduct? @relation(fields: [productId], references: [id], onDelete: SetNull)
+  productId String?
+
+  position Int     @default(0)
+  visible  Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([organizationId])
+  @@index([organizationId, visible])
+  @@index([productId])
 }

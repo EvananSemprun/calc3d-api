@@ -79,6 +79,7 @@ function makeService(overrides: {
   categoryFindMany?: jest.Mock;
   collectionFindMany?: jest.Mock;
   collectionFindFirst?: jest.Mock;
+  trabajoFindMany?: jest.Mock;
   settings?: Record<string, unknown>;
 } = {}) {
   const findFirst = overrides.findFirst ?? jest.fn().mockResolvedValue(PRODUCTO);
@@ -90,6 +91,8 @@ function makeService(overrides: {
   // Por defecto NO hay colección: es el estado del día uno.
   const collectionFindMany = overrides.collectionFindMany ?? jest.fn().mockResolvedValue([]);
   const collectionFindFirst = overrides.collectionFindFirst ?? jest.fn().mockResolvedValue(null);
+  // Por defecto no hay trabajos entregados cargados.
+  const trabajoFindMany = overrides.trabajoFindMany ?? jest.fn().mockResolvedValue([]);
   const settingsRow = overrides.settings ?? {
     businessPhone: '0412 0366355',
     currency: 'USD',
@@ -103,6 +106,7 @@ function makeService(overrides: {
     storeBanner: { findMany: bannerFindMany },
     storeCategory: { findMany: categoryFindMany },
     storeCollection: { findMany: collectionFindMany, findFirst: collectionFindFirst },
+    storeTrabajo: { findMany: trabajoFindMany },
     organization: { findUnique: jest.fn().mockResolvedValue({ name: 'Banano Lab' }) },
     settings: {
       findUnique: jest.fn().mockResolvedValue(settingsRow),
@@ -125,7 +129,7 @@ function makeService(overrides: {
     rates as never,
     storage as never,
   );
-  return { service, prisma, findFirst, findMany, bannerFindMany, categoryFindMany, collectionFindMany, collectionFindFirst };
+  return { service, prisma, findFirst, findMany, bannerFindMany, categoryFindMany, collectionFindMany, collectionFindFirst, trabajoFindMany };
 }
 
 /** Campos que jamás pueden aparecer en una respuesta pública. */
@@ -1078,5 +1082,82 @@ describe('texto de promoción: PRIVADO, nunca sale por la API pública', () => {
     const ficha = await service.bySlug('llavero-mundial');
     expect(Object.keys(ficha)).not.toContain('promoText');
     expect(JSON.stringify(ficha)).not.toContain('Texto interno');
+  });
+});
+
+/** Un trabajo entregado tal como lo devuelve Prisma (fila interna, con su producto). */
+const TRABAJO = {
+  id: 'tr1',
+  organizationId: ORG,
+  titulo: 'Llaveros para una cafetería',
+  paraQuien: 'Una cafetería de Maracaibo',
+  frase: 'Quedaron mejor de lo que esperaba',
+  imageKey: `${ORG}/store/trabajos/llaveros.png`,
+  productId: 'sp1',
+  product: { slug: 'llavero-mundial', visible: true } as { slug: string; visible: boolean } | null,
+  position: 0,
+  visible: true,
+  createdAt: new Date('2026-12-19T00:00:00Z'),
+  updatedAt: new Date('2026-12-19T00:00:00Z'),
+};
+
+describe('Trabajos entregados públicos (2026-12-19)', () => {
+  it('publica qué era, para quién, la frase, la foto y el slug del producto', async () => {
+    const { service } = makeService({ trabajoFindMany: jest.fn().mockResolvedValue([TRABAJO]) });
+    const { trabajos } = await service.trabajos();
+    expect(trabajos).toEqual([
+      {
+        titulo: 'Llaveros para una cafetería',
+        paraQuien: 'Una cafetería de Maracaibo',
+        frase: 'Quedaron mejor de lo que esperaba',
+        imageUrl: `https://cdn.example/${ORG}/store/trabajos/llaveros.png`,
+        productSlug: 'llavero-mundial',
+      },
+    ]);
+  });
+
+  it('pide SOLO los visibles de la organización de la tienda, en el orden del panel', async () => {
+    const trabajoFindMany = jest.fn().mockResolvedValue([]);
+    const { service } = makeService({ trabajoFindMany });
+    await service.trabajos();
+    expect(trabajoFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { organizationId: ORG, visible: true },
+        orderBy: { position: 'asc' },
+      }),
+    );
+  });
+
+  it('no expone id, clave de R2, organización, posición ni el id del producto', async () => {
+    const { service } = makeService({ trabajoFindMany: jest.fn().mockResolvedValue([TRABAJO]) });
+    const claves = clavesDe(await service.trabajos());
+    for (const k of [...PROHIBIDOS, 'imageKey', 'visible']) expect(claves.has(k)).toBe(false);
+  });
+
+  it('un producto oculto NO se enlaza: el trabajo sale igual, sin slug', async () => {
+    const oculto = { ...TRABAJO, product: { slug: 'llavero-mundial', visible: false } };
+    const { service } = makeService({ trabajoFindMany: jest.fn().mockResolvedValue([oculto]) });
+    const { trabajos } = await service.trabajos();
+    expect(trabajos).toHaveLength(1);
+    expect(trabajos[0].productSlug).toBeNull();
+  });
+
+  it('sin producto asignado, o con el producto ya borrado, el slug va en null y no se omite', async () => {
+    const suelto = { ...TRABAJO, productId: null, product: null };
+    const { service } = makeService({ trabajoFindMany: jest.fn().mockResolvedValue([suelto]) });
+    const { trabajos } = await service.trabajos();
+    expect(trabajos[0]).toHaveProperty('productSlug', null);
+  });
+
+  it('para quién y frase vacíos viajan en null, no se omiten', async () => {
+    const pelado = { ...TRABAJO, paraQuien: null, frase: null };
+    const { service } = makeService({ trabajoFindMany: jest.fn().mockResolvedValue([pelado]) });
+    const { trabajos } = await service.trabajos();
+    expect(trabajos[0]).toMatchObject({ paraQuien: null, frase: null });
+  });
+
+  it('sin STORE_ORGANIZATION_ID no responde: la organización nunca sale del cliente', async () => {
+    const { service } = makeService({ storeOrganizationId: null });
+    await expect(service.trabajos()).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 });
