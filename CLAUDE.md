@@ -3283,7 +3283,7 @@ que **no se versiona y no se carga solo**.
 
 ```bash
 "/c/Program Files/PostgreSQL/18/bin/pg_dump.exe" -Fc --no-owner --no-privileges \
-  "$DATABASE_URL_PROD" -f "respaldo-$(date +%Y%m%d-%H%M).dump"
+  "$DATABASE_URL_PROD" -f "../respaldos/respaldo-$(date +%Y%m%d-%H%M).dump"
 ```
 
 Se restaura con `pg_restore --single-transaction --exit-on-error`. Así se cargó
