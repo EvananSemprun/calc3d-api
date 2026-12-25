@@ -1,4 +1,4 @@
-import { SlugSchema, StoreBannerCreateSchema, StoreCategoryVisibilitySchema, StoreProductCreateSchema, slugify } from './store';
+import { SlugSchema, StoreBannerCreateSchema, StoreCategoryVisibilitySchema, StoreProductCreateSchema, StoreProductUpdateSchema, slugify } from './store';
 
 /**
  * El destino del banner es superficie de seguridad: un `javascript:` en el href
@@ -316,5 +316,25 @@ describe('StoreCategoryVisibilitySchema', () => {
   });
   it('descarta lo que no es suyo (no se cuela un organizationId)', () => {
     expect(StoreCategoryVisibilitySchema.parse({ visible: true, organizationId: 'otra' })).toEqual({ visible: true });
+  });
+});
+
+describe('personalización obligatoria', () => {
+  const base = { name: 'Infinito', priceUsd: 15 };
+
+  it('acepta la casilla y el texto de ayuda, recortado', () => {
+    const r = StoreProductCreateSchema.parse({ ...base, customRequired: true, customHint: '  Ej.: Y y J ' });
+    expect(r).toMatchObject({ customRequired: true, customHint: 'Ej.: Y y J' });
+  });
+
+  it('un cuerpo que no los trae sigue siendo válido y no los inventa', () => {
+    const r = StoreProductUpdateSchema.parse({ name: 'Infinito' });
+    expect(r).not.toHaveProperty('customRequired');
+    expect(r).not.toHaveProperty('customHint');
+  });
+
+  it('la ayuda tiene tope de 200 caracteres', () => {
+    expect(StoreProductUpdateSchema.safeParse({ customHint: 'x'.repeat(200) }).success).toBe(true);
+    expect(StoreProductUpdateSchema.safeParse({ customHint: 'x'.repeat(201) }).success).toBe(false);
   });
 });

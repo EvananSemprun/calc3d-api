@@ -539,3 +539,34 @@ describe('lo que el rol no alcanza no se escribe (2026-12-12)', () => {
     expect(data.publishedAt).toBeNull();
   });
 });
+
+describe('personalización obligatoria y su texto de ayuda', () => {
+  const AYUDA = 'Ej.: iniciales Y y J, texto 31/01/2026, rojo con blanco';
+
+  it('al crear guarda lo que viene, y sin nada queda opcional y sin ayuda', async () => {
+    const { prisma, service } = makeDeps();
+    const base = { ...BASE, name: 'Infinito', priceUsd: 15, custom: true };
+    await service.create(ORG, { ...base, customRequired: true, customHint: AYUDA }, 'OWNER');
+    await service.create(ORG, base, 'OWNER');
+    const [a, b] = prisma.storeProduct.create.mock.calls.map((c) => c[0].data);
+    expect(a).toMatchObject({ customRequired: true, customHint: AYUDA });
+    expect(b).toMatchObject({ customRequired: false, customHint: null });
+  });
+
+  it('al actualizar guarda los dos, y null borra la ayuda', async () => {
+    const { prisma, service } = makeDeps();
+    await service.update(ORG, 'sp1', { customRequired: true, customHint: AYUDA }, 'OWNER');
+    await service.update(ORG, 'sp1', { customRequired: false, customHint: null }, 'OWNER');
+    const [a, b] = prisma.storeProduct.update.mock.calls.map((c) => c[0].data);
+    expect(a).toMatchObject({ customRequired: true, customHint: AYUDA });
+    expect(b).toMatchObject({ customRequired: false, customHint: null });
+  });
+
+  it('actualizar sin mandarlos NO los toca (un panel viejo no apaga la casilla)', async () => {
+    const { prisma, service } = makeDeps();
+    await service.update(ORG, 'sp1', { summary: 'otra cosa' }, 'OWNER');
+    const data = prisma.storeProduct.update.mock.calls[0][0].data;
+    expect(data).not.toHaveProperty('customRequired');
+    expect(data).not.toHaveProperty('customHint');
+  });
+});

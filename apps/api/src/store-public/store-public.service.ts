@@ -4,7 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { categoriasParaColecciones, productosParaColecciones } from '../common/catalogo-de-colecciones';
 import { ExchangeRatesService } from '../exchange-rates/exchange-rates.service';
 import { ObjectStorageService } from '../storage/object-storage.service';
-import { businessDateKey, coleccionEnVentana, coleccionVigente, esNuevo, resolverColeccion } from '@calc3d/shared';
+import { businessDateKey, coleccionEnVentana, coleccionVigente, esNuevo, exigePersonalizacion, resolverColeccion } from '@calc3d/shared';
 import { activeSale, type SaleWindow } from './active-sale';
 
 /**
@@ -94,6 +94,10 @@ interface PublicProductCard {
   material: string | null;
   badge: string | null;
   custom: boolean;
+  /** true = no se puede pedir sin escribir la personalización. */
+  customRequired: boolean;
+  /** Ejemplo para el cuadro de personalización; null = el genérico de la tienda. */
+  customHint: string | null;
   category: PublicCategory | null;
   image: PublicImage | null;
   /** Colores disponibles, para las muestras y el filtro de la vitrina. */
@@ -189,6 +193,8 @@ interface CardRow {
   material: string | null;
   badge: string | null;
   custom: boolean;
+  customRequired: boolean;
+  customHint: string | null;
   publishedAt: Date | null;
   category: PublicCategory | null;
 }
@@ -718,6 +724,8 @@ export class StorePublicService {
       material: p.material,
       badge: p.badge,
       custom: p.custom,
+      customRequired: exigePersonalizacion(p),
+      customHint: p.customHint ?? null,
       // Derivado, nunca guardado: la fecha de publicacion es el unico dato.
       nuevo: this.esNueva(p.publishedAt),
       category: p.category,

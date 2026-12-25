@@ -4,6 +4,7 @@ import {
   costoDelEncargo,
   descripcionDeLinea,
   diasDeProduccion,
+  faltaPersonalizacion,
   preciosDeEncargo,
   productosTocados,
   type ProductoParaEncargo,
@@ -27,6 +28,7 @@ function llaveros(tramos: ProductoParaEncargo['priceTiers'] = TRAMOS): ProductoP
     leadTimeDays: 3,
     priceTiers: tramos,
     custom: true,
+    customRequired: false,
     optionGroups: [
       {
         name: 'Modelo',
@@ -320,5 +322,25 @@ describe('costoDelEncargo', () => {
   it('una línea suelta sin costo no cuenta como sin costeo', () => {
     const r = costoDelEncargo([linea({ productId: null, unitCost: undefined })]);
     expect(r).toEqual({ costo: 0, lineasConCosto: 0, lineasSinCosto: 0 });
+  });
+});
+
+describe('faltaPersonalizacion', () => {
+  const obligatorio = { ...llaveros(), customRequired: true };
+
+  it.each([undefined, null, '', '  \n '])('obligatoria y con la nota %j: falta', (customNote) => {
+    expect(faltaPersonalizacion(linea({ customNote }), obligatorio)).toBe(true);
+  });
+
+  it('obligatoria y escrita: no falta', () => {
+    expect(faltaPersonalizacion(linea({ customNote: 'Y y J' }), obligatorio)).toBe(false);
+  });
+
+  it('opcional: nunca falta', () => {
+    expect(faltaPersonalizacion(linea(), llaveros())).toBe(false);
+  });
+
+  it('una ficha que ya no es personalizable no exige nada', () => {
+    expect(faltaPersonalizacion(linea(), { ...obligatorio, custom: false })).toBe(false);
   });
 });

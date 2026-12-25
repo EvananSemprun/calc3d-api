@@ -197,6 +197,14 @@ const StoreProductFields = z.object({
     .optional(),
   /** Si se puede pedir con nombre, logo o forma del cliente. */
   custom: z.boolean().default(false),
+  /**
+   * La personalización es OBLIGATORIA: sin nota no se puede pedir. Solo cuenta con
+   * `custom` encendido (ver `exigePersonalizacion`). Sin default a propósito: un cuerpo
+   * que no la trae (un panel viejo) no la toca.
+   */
+  customRequired: z.boolean().optional(),
+  /** Ejemplo que se lee dentro del cuadro de personalización. null = el texto genérico. */
+  customHint: z.string().trim().max(200, 'El texto de ayuda no puede pasar de 200 caracteres').nullable().optional(),
   /** Ficha técnica libre. */
   specs: z.array(StoreSpecSchema).max(20).default([]),
   /** Texto de promoción para WhatsApp, con datos entre llaves. PRIVADO: nunca va en la API pública. */

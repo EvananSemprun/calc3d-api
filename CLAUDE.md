@@ -399,6 +399,19 @@ en el repo web: se sobrescribe al sincronizar.
     - `AttributionChannel` ganó el valor **`STORE`**: sin él los pedidos del
       catálogo caían como "Sin atribuir" y quedaban fuera del ROI por campaña.
     - Regresión (18 tests): `store-requests/store-requests.service.spec.ts`.
+  - **PERSONALIZACIÓN OBLIGATORIA (2026-12-25, shared 0.118.0, migración
+    `20261225100000_personalizacion_obligatoria`, aditiva: dos columnas)** —
+    `StoreProduct.customRequired` (casilla de la ficha) y `customHint` (el ejemplo que
+    se lee dentro del cuadro). Spec: `2026-12-25-personalizacion-obligatoria-design.md`.
+    - ⚠️ **La regla es `exigePersonalizacion` (shared) = `custom && customRequired`, y no
+      la columna sola.** En una ficha que dejó de ser `custom` el servidor RECHAZA la
+      nota: exigirla además la volvería imposible de pedir.
+    - ⚠️ **Se valida en `priceItems`, porque el endpoint es público.** Vacía, con solo
+      espacios o con foto pero sin texto → 400. Tests en `store-requests.service.spec.ts`.
+    - ⚠️ **La tienda NO usa ese endpoint** (cierra por WhatsApp desde el 2026-11-11): lo
+      que frena un pedido real es la validación de `calc3d-landing`. Van las dos.
+    - ⚠️ **El árbol con nombres NO usa esta casilla**: su obligatoriedad sale de la
+      etiqueta de la opción, en la tienda, y el servidor no se la exige.
   - **TRABAJOS ENTREGADOS (2026-12-19, shared 0.117.0, migración
     `20261219100000_trabajos_entregados`, aditiva: una tabla nueva)** — la vitrina de
     lo que el negocio ya hizo: foto real, qué era, para quién y, con permiso del

@@ -1161,3 +1161,26 @@ describe('Trabajos entregados públicos (2026-12-19)', () => {
     await expect(service.trabajos()).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 });
+
+describe('personalización obligatoria: la tienda necesita saberlo', () => {
+  const AYUDA = 'Ej.: iniciales Y y J, texto 31/01/2026, rojo con blanco';
+  const OBLIGATORIO = { ...PRODUCTO, custom: true, customRequired: true, customHint: AYUDA };
+
+  it('sale en la tarjeta y en la ficha', async () => {
+    const lista = makeService({ findMany: jest.fn().mockResolvedValue([OBLIGATORIO]) });
+    const ficha = makeService({ findFirst: jest.fn().mockResolvedValue(OBLIGATORIO) });
+    const { products } = await lista.service.list();
+    expect(products[0]).toMatchObject({ customRequired: true, customHint: AYUDA });
+    expect(await ficha.service.bySlug('llavero-mundial')).toMatchObject({
+      customRequired: true,
+      customHint: AYUDA,
+    });
+  });
+
+  it('si la ficha no es personalizable no la exige, aunque la casilla quedara marcada', async () => {
+    const { service } = makeService({
+      findFirst: jest.fn().mockResolvedValue({ ...OBLIGATORIO, custom: false }),
+    });
+    expect(await service.bySlug('llavero-mundial')).toMatchObject({ customRequired: false });
+  });
+});

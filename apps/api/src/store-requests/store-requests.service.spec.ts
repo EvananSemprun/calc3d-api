@@ -672,3 +672,64 @@ describe('StoreRequestsService — personalización del cliente', () => {
     expect(storage.remove).toHaveBeenCalledWith('org-1/custom-uploads/2026-10/x.png');
   });
 });
+
+/**
+ * Personalización OBLIGATORIA. El endpoint es público: estos tests se saltan la pantalla
+ * y le pegan con el cuerpo que mandaría un `curl`, pasando por el contrato real.
+ */
+describe('StoreRequestsService — personalización obligatoria', () => {
+  const INFINITO = {
+    slug: 'nuestro-infinito',
+    name: 'Nuestro Infinito',
+    priceUsd: 15,
+    minQty: 1,
+    custom: true,
+    customRequired: true,
+    optionGroups: [],
+  };
+  const cuerpo = (extra: Record<string, unknown>) =>
+    StoreOrderRequestSchema.parse({
+      customer: { name: 'Ana', phone: '04121234567' },
+      items: [{ slug: 'nuestro-infinito', qty: 1, options: {}, ...extra }],
+    });
+  const con = (producto: Record<string, unknown>) => {
+    const prisma = hacerPrisma();
+    prisma.storeProduct.findMany.mockResolvedValue([producto]);
+    const storage = hacerStorage();
+    storage.head.mockResolvedValue({ contentType: 'image/png', contentLength: 1000 });
+    return { prisma, service: hacerServicio(prisma, ORG, storage) };
+  };
+
+  it.each([
+    ['sin nota', {}],
+    ['con la nota vacía', { customNote: '' }],
+    ['con solo espacios y saltos', { customNote: '  \n\t ' }],
+    ['con foto pero sin nota', { customImageKey: 'org-1/custom-uploads/2026-10/x.png' }],
+  ])('rechaza el pedido %s y no guarda nada', async (_caso, extra) => {
+    const { prisma, service } = con(INFINITO);
+    const envio = service.submitOrder(cuerpo(extra));
+    await expect(envio).rejects.toBeInstanceOf(BadRequestException);
+    await expect(envio).rejects.toThrow('Falta la personalización de "Nuestro Infinito"');
+    expect(prisma.storeRequest.create).not.toHaveBeenCalled();
+  });
+
+  it('acepta el pedido con la personalización escrita', async () => {
+    const { prisma, service } = con(INFINITO);
+    await service.submitOrder(cuerpo({ customNote: ' Y y J, 31/01/2026 ' }));
+    expect(prisma.storeRequest.create.mock.calls[0][0].data.lines[0].customNote).toBe(
+      'Y y J, 31/01/2026',
+    );
+  });
+
+  it('si es opcional, el pedido entra sin nota', async () => {
+    const { prisma, service } = con({ ...INFINITO, customRequired: false });
+    await service.submitOrder(cuerpo({}));
+    expect(prisma.storeRequest.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('una ficha que dejó de ser personalizable no exige nada (si no, sería imposible pedirla)', async () => {
+    const { prisma, service } = con({ ...INFINITO, custom: false });
+    await service.submitOrder(cuerpo({}));
+    expect(prisma.storeRequest.create).toHaveBeenCalledTimes(1);
+  });
+});

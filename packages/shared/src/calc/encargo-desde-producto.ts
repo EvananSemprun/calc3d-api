@@ -20,6 +20,7 @@ export interface ProductoParaEncargo {
   leadTimeDays: number | null;
   priceTiers: StorePriceTier[];
   custom: boolean;
+  customRequired: boolean;
   optionGroups: {
     name: string;
     required: boolean;
@@ -244,4 +245,18 @@ export function costoDelEncargo(lineas: OrderLine[]): {
     }
   }
   return { costo: costo.toDecimalPlaces(4).toNumber(), lineasConCosto, lineasSinCosto };
+}
+
+/**
+ * ¿Esta ficha exige la personalización? ÚNICA definición: la usan la API pública, el
+ * registro de pedidos y el panel. La casilla sola no alcanza: en una ficha que dejó de ser
+ * `custom` el servidor rechaza la nota, así que exigirla la volvería imposible de pedir.
+ */
+export function exigePersonalizacion(p: { custom: boolean; customRequired?: boolean }): boolean {
+  return p.custom && p.customRequired === true;
+}
+
+/** La línea no trae la personalización que su ficha exige (vacía o solo espacios). */
+export function faltaPersonalizacion(l: Pick<OrderLine, 'customNote'>, p: ProductoParaEncargo): boolean {
+  return exigePersonalizacion(p) && !l.customNote?.trim();
 }

@@ -7,6 +7,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import {
+  exigePersonalizacion,
   normalizePhone,
   precioConTramos,
   type StorePriceTier,
@@ -171,6 +172,13 @@ export class StoreRequestsService {
       const quierePersonalizar = item.customNote != null || item.customImageKey != null;
       if (quierePersonalizar && !product.custom) {
         throw new BadRequestException(`"${product.name}" no admite personalización`);
+      }
+      // Obligatoria = la NOTA: es el dato con el que se fabrica la pieza, así que una foto
+      // no la reemplaza. Va antes de la foto para no consultar R2 por un pedido que no entra.
+      if (exigePersonalizacion(product) && !item.customNote?.trim()) {
+        throw new BadRequestException(
+          `Falta la personalización de "${product.name}": escríbela para poder pedirlo`,
+        );
       }
       let customImageKey: string | undefined;
       if (item.customImageKey) {
