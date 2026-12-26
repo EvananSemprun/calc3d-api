@@ -4,7 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { categoriasParaColecciones, productosParaColecciones } from '../common/catalogo-de-colecciones';
 import { ExchangeRatesService } from '../exchange-rates/exchange-rates.service';
 import { ObjectStorageService } from '../storage/object-storage.service';
-import { businessDateKey, coleccionEnVentana, coleccionVigente, esNuevo, exigePersonalizacion, resolverColeccion } from '@calc3d/shared';
+import { businessDateKey, camposPublicables, coleccionEnVentana, coleccionVigente, esNuevo, exigePersonalizacion, resolverColeccion, type StoreCustomField } from '@calc3d/shared';
 import { activeSale, type SaleWindow } from './active-sale';
 
 /**
@@ -98,6 +98,10 @@ interface PublicProductCard {
   customRequired: boolean;
   /** Ejemplo para el cuadro de personalización; null = el genérico de la tienda. */
   customHint: string | null;
+  /** Campos que reemplazan al cuadro; [] = el cuadro único. */
+  customFields: StoreCustomField[];
+  /** El cliente puede agregar una foto. */
+  customPhoto: boolean;
   category: PublicCategory | null;
   image: PublicImage | null;
   /** Colores disponibles, para las muestras y el filtro de la vitrina. */
@@ -195,6 +199,8 @@ interface CardRow {
   custom: boolean;
   customRequired: boolean;
   customHint: string | null;
+  customFields: unknown;
+  customPhoto: boolean;
   publishedAt: Date | null;
   category: PublicCategory | null;
 }
@@ -726,6 +732,8 @@ export class StorePublicService {
       custom: p.custom,
       customRequired: exigePersonalizacion(p),
       customHint: p.customHint ?? null,
+      customFields: camposPublicables(p),
+      customPhoto: p.custom && p.customPhoto,
       // Derivado, nunca guardado: la fecha de publicacion es el unico dato.
       nuevo: this.esNueva(p.publishedAt),
       category: p.category,

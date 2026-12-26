@@ -1,5 +1,6 @@
 import Decimal from 'decimal.js';
-import type { StorePriceTier } from '../schemas/store';
+import type { StoreCustomField, StorePriceTier } from '../schemas/store';
+import { campoAplica, tieneCampos } from './campos-personalizacion';
 import type { OrderLine } from './order';
 import { precioConTramos, tramoAplicable } from './store-pricing';
 
@@ -21,6 +22,8 @@ export interface ProductoParaEncargo {
   priceTiers: StorePriceTier[];
   custom: boolean;
   customRequired: boolean;
+  /** Campos que reemplazan al cuadro único; ausente = ninguno. */
+  customFields?: StoreCustomField[];
   optionGroups: {
     name: string;
     required: boolean;
@@ -56,10 +59,18 @@ const redondear = (n: number): number => new Decimal(n).toDecimalPlaces(4).toNum
  * Es la ÚNICA que arma este texto: detalle, nota de entrega, cotización y WhatsApp.
  */
 export function descripcionDeLinea(l: OrderLine): string {
+  return renglonesDeLinea(l).join(SEPARADOR);
+}
+
+/**
+ * Lo mismo, con cada campo de personalización en SU renglón («Inicial izquierda: Y»). Es lo
+ * que usan el detalle, los PDF y el WhatsApp; el reporte usa la de un solo renglón.
+ */
+export function renglonesDeLinea(l: OrderLine): string[] {
   const partes = [l.description, ...(l.options ?? []).map((o) => o.valor)];
   const nota = l.customNote?.trim();
   if (nota) partes.push(`"${nota}"`);
-  return partes.join(SEPARADOR);
+  return [partes.join(SEPARADOR), ...(l.customFields ?? []).map((c) => `${c.campo}: ${c.valor}`)];
 }
 
 function recargosDe(l: OrderLine, p: ProductoParaEncargo): number {
@@ -250,13 +261,31 @@ export function costoDelEncargo(lineas: OrderLine[]): {
 /**
  * ¿Esta ficha exige la personalización? ÚNICA definición: la usan la API pública, el
  * registro de pedidos y el panel. La casilla sola no alcanza: en una ficha que dejó de ser
- * `custom` el servidor rechaza la nota, así que exigirla la volvería imposible de pedir.
+ * `custom` el servidor rechaza la nota, así que exigirla la volvería imposible de pedir. Con
+ * campos tampoco cuenta: el cuadro no existe y cada campo dice si es obligatorio.
  */
-export function exigePersonalizacion(p: { custom: boolean; customRequired?: boolean }): boolean {
-  return p.custom && p.customRequired === true;
+export function exigePersonalizacion(p: {
+  custom: boolean;
+  customRequired?: boolean;
+  customFields?: unknown;
+}): boolean {
+  return p.custom && p.customRequired === true && !tieneCampos(p);
 }
 
 /** La línea no trae la personalización que su ficha exige (vacía o solo espacios). */
 export function faltaPersonalizacion(l: Pick<OrderLine, 'customNote'>, p: ProductoParaEncargo): boolean {
   return exigePersonalizacion(p) && !l.customNote?.trim();
+}
+
+/** Nombres de los campos obligatorios que la línea todavía no trae, según sus opciones. */
+export function camposQueFaltan(
+  l: Pick<OrderLine, 'options' | 'customFields'>,
+  p: ProductoParaEncargo,
+): string[] {
+  if (!p.custom) return [];
+  const elegidas = Object.fromEntries((l.options ?? []).map((o) => [o.grupo, o.valor]));
+  return (p.customFields ?? [])
+    .filter((c) => c.required && campoAplica(c, elegidas))
+    .filter((c) => !(l.customFields ?? []).some((d) => d.campo === c.label && d.valor.trim()))
+    .map((c) => c.label);
 }

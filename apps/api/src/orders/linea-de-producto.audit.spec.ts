@@ -35,6 +35,7 @@ const linea = {
   productId: 'llav',
   options: [{ grupo: 'Modelo', valor: 'Letra B' }],
   customNote: 'Nombre: Ana',
+  customFields: [{ campo: 'Color 1', valor: 'Rojo' }],
   priceMode: 'ESPECIAL',
 };
 
@@ -49,6 +50,7 @@ describe.each(['create', 'update'])(
         productId: 'llav',
         options: [{ grupo: 'Modelo', valor: 'Letra B' }],
         customNote: 'Nombre: Ana',
+        customFields: [{ campo: 'Color 1', valor: 'Rojo' }],
         priceMode: 'ESPECIAL',
       });
     });

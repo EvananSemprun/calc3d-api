@@ -1184,3 +1184,25 @@ describe('personalización obligatoria: la tienda necesita saberlo', () => {
     expect(await service.bySlug('llavero-mundial')).toMatchObject({ customRequired: false });
   });
 });
+
+describe('campos de personalización y foto: la tienda necesita saberlos', () => {
+  const CAMPO = {
+    id: 'a', label: 'Inicial', type: 'TEXT', maxLength: 1, options: [], hint: null, required: true, onlyFor: null,
+  };
+  const CON = { ...PRODUCTO, custom: true, customRequired: true, customPhoto: false, customFields: [CAMPO] };
+
+  it('salen en la tarjeta (los usa el carrito) y en la ficha', async () => {
+    const lista = makeService({ findMany: jest.fn().mockResolvedValue([CON]) });
+    const ficha = makeService({ findFirst: jest.fn().mockResolvedValue(CON) });
+    const esperado = { customFields: [CAMPO], customPhoto: false, customRequired: false };
+    expect((await lista.service.list()).products[0]).toMatchObject(esperado);
+    expect(await ficha.service.bySlug('llavero-mundial')).toMatchObject(esperado);
+  });
+
+  it('un producto que no se personaliza no publica campos ni foto', async () => {
+    const { service } = makeService({
+      findFirst: jest.fn().mockResolvedValue({ ...CON, custom: false, customPhoto: true }),
+    });
+    expect(await service.bySlug('llavero-mundial')).toMatchObject({ customFields: [], customPhoto: false });
+  });
+});

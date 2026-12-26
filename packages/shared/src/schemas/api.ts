@@ -622,6 +622,12 @@ export const OrderLineSchema = z.object({
     .array(z.object({ grupo: z.string().min(1), valor: z.string().min(1) }))
     .optional(),
   customNote: z.string().max(500, 'La nota admite hasta 500 caracteres').nullable().optional(),
+  /** Los campos de personalización, cada uno con su nombre tal como estaba al cargarlo. */
+  customFields: z
+    .array(z.object({ campo: z.string().min(1).max(40), valor: z.string().min(1).max(500) }))
+    // El doble del tope de campos: un encargo conserva datos de campos que la ficha ya no pide.
+    .max(24)
+    .optional(),
   /** SUGERIDO = precio de la regla de tramos; ESPECIAL = precio puesto a mano. */
   priceMode: z.enum(['SUGERIDO', 'ESPECIAL']).optional(),
   /** Costo unitario en USD al momento de armar la línea (null = sin costeo). */

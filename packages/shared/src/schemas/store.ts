@@ -105,6 +105,51 @@ export const StoreOptionGroupSchema = z.object({
 });
 export type StoreOptionGroupDto = z.infer<typeof StoreOptionGroupSchema>;
 
+// ----- Campos de personalización -----
+
+export const STORE_MAX_CUSTOM_FIELDS = 12;
+export const StoreCustomFieldTypeSchema = z.enum(['TEXT', 'LINK', 'LIST']);
+export type StoreCustomFieldType = z.infer<typeof StoreCustomFieldTypeSchema>;
+
+const sinRepetir = (textos: string[]) =>
+  new Set(textos.map((t) => t.trim().toLowerCase())).size === textos.length;
+
+/**
+ * Un dato que el cliente completa en vez del cuadro único («Inicial izquierda»). Se guarda
+ * en `StoreProduct.customFields`. `id` es estable: renombrar el campo no invalida los
+ * carritos ya armados.
+ */
+export const StoreCustomFieldSchema = z
+  .object({
+    id: z.string().min(1).max(40),
+    label: z.string().trim().min(1, 'Cada campo necesita un nombre').max(40),
+    type: StoreCustomFieldTypeSchema,
+    /** Solo TEXT, y ahí es obligatorio. */
+    maxLength: z.number().int().min(1, 'El máximo tiene que ser 1 o más').max(200).nullable().default(null),
+    /** Solo LIST. */
+    options: z.array(z.string().trim().min(1, 'Hay una opción vacía').max(60)).max(40).default([]),
+    hint: z.string().trim().max(120).nullable().default(null),
+    required: z.boolean().default(false),
+    /** Pedirlo solo con esta opción elegida. null = siempre. */
+    onlyFor: z
+      .object({ group: z.string().min(1).max(40), value: z.string().min(1).max(60) })
+      .nullable()
+      .default(null),
+  })
+  .superRefine((c, ctx) => {
+    const falla = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
+    if (c.type === 'TEXT' && c.maxLength === null) falla('maxLength', `Falta el máximo de caracteres de «${c.label}»`);
+    if (c.type === 'LIST' && c.options.length === 0) falla('options', `Agrega al menos una opción en «${c.label}»`);
+    if (!sinRepetir(c.options)) falla('options', `Hay una opción repetida en «${c.label}»`);
+  });
+export type StoreCustomField = z.infer<typeof StoreCustomFieldSchema>;
+
+export const StoreCustomFieldsSchema = z
+  .array(StoreCustomFieldSchema)
+  .max(STORE_MAX_CUSTOM_FIELDS, `Un producto admite hasta ${STORE_MAX_CUSTOM_FIELDS} campos`)
+  .refine((cs) => sinRepetir(cs.map((c) => c.label)), 'Hay dos campos con el mismo nombre')
+  .refine((cs) => new Set(cs.map((c) => c.id)).size === cs.length, 'Hay un campo repetido');
+
 // ----- Ficha de tienda -----
 
 /** Una fila de la ficha técnica ("Peso" → "12 g"). */
@@ -205,6 +250,13 @@ const StoreProductFields = z.object({
   customRequired: z.boolean().optional(),
   /** Ejemplo que se lee dentro del cuadro de personalización. null = el texto genérico. */
   customHint: z.string().trim().max(200, 'El texto de ayuda no puede pasar de 200 caracteres').nullable().optional(),
+  /**
+   * Campos que reemplazan al cuadro único. Con alguno, `customRequired` y `customHint` no
+   * cuentan. Sin default: un panel viejo que no los manda no los borra.
+   */
+  customFields: StoreCustomFieldsSchema.optional(),
+  /** El cliente puede adjuntar una foto. Nace encendida en la base; ausente = no tocarla. */
+  customPhoto: z.boolean().optional(),
   /** Ficha técnica libre. */
   specs: z.array(StoreSpecSchema).max(20).default([]),
   /** Texto de promoción para WhatsApp, con datos entre llaves. PRIVADO: nunca va en la API pública. */
@@ -296,6 +348,16 @@ export const StoreImageUploadUrlSchema = z.object({
     .max(STORE_IMAGE_MAX_BYTES, 'La foto no puede pesar más de 5 MB'),
 });
 export type StoreImageUploadUrlDto = z.infer<typeof StoreImageUploadUrlSchema>;
+
+/** La foto del CLIENTE dice de qué producto es: así el servidor sabe si la acepta. */
+export const StoreCustomUploadUrlSchema = StoreImageUploadUrlSchema.extend({
+  slug: z
+    .string({ required_error: 'Recarga la página y vuelve a elegir la foto' })
+    .trim()
+    .min(1)
+    .max(80),
+});
+export type StoreCustomUploadUrlDto = z.infer<typeof StoreCustomUploadUrlSchema>;
 
 /**
  * Paso 2: confirmar la subida. El backend verifica contra el almacenamiento que

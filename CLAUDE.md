@@ -412,6 +412,23 @@ en el repo web: se sobrescribe al sincronizar.
       que frena un pedido real es la validación de `calc3d-landing`. Van las dos.
     - ⚠️ **El árbol con nombres NO usa esta casilla**: su obligatoriedad sale de la
       etiqueta de la opción, en la tienda, y el servidor no se la exige.
+  - **CAMPOS DE PERSONALIZACIÓN Y FOTO POR PRODUCTO (2026-12-25, shared 0.119.0, migración
+    `20261226100000_campos_de_personalizacion`, aditiva: dos columnas)** —
+    `StoreProduct.customFields` (`[]` = el cuadro único de siempre) y `customPhoto`
+    (nace en `true`). Spec: `2026-12-25-campos-de-personalizacion-design.md`.
+    - Las reglas viven en `shared/calc/campos-personalizacion.ts` (`revisarCampos`,
+      `camposPublicables`). ⚠️ **La tienda tiene su COPIA** en
+      `calc3d-landing/src/lib/campos.ts`: tocar una es tocar las dos.
+    - ⚠️ Con campos, `exigePersonalizacion` da `false`: el cuadro no existe y el servidor
+      rechaza la nota.
+    - ⚠️ `onlyFor` es TEXTO (grupo + valor), no un id: las opciones nuevas todavía no
+      tienen. `StoreService` revisa el estado RESULTANTE de cada PATCH, porque se puede
+      romper borrando la opción sin tocar los campos.
+    - En la línea (bandeja y encargo) se guarda `customFields: [{campo, valor}]`, con el
+      nombre que tenía el campo al pedir. `renglonesDeLinea` da un renglón por dato (PDF,
+      detalle, WhatsApp); `descripcionDeLinea`, todo en uno (reportes).
+    - ⚠️ `POST uploads/custom-url` ahora EXIGE `slug`: sin él no sabría si ese producto
+      lleva foto. Devuelve también `publicUrl`, que es lo que va en el WhatsApp.
   - **TRABAJOS ENTREGADOS (2026-12-19, shared 0.117.0, migración
     `20261219100000_trabajos_entregados`, aditiva: una tabla nueva)** — la vitrina de
     lo que el negocio ya hizo: foto real, qué era, para quién y, con permiso del

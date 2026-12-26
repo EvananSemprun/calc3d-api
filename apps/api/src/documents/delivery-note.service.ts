@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { descripcionDeLinea, type OrderLine } from '@calc3d/shared';
+import { renglonesDeLinea, type OrderLine } from '@calc3d/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { BusinessDoc, type ItemsColumn } from './business-doc';
 import { BusinessIdentityService } from './business-identity.service';
@@ -77,7 +77,7 @@ export class DeliveryNoteService {
       DeliveryNoteService.COLUMNS,
       lines.map((l, i) => [
         String(i + 1),
-        descripcionDeLinea(l),
+        renglonesDeLinea(l).join('\n'),
         String(l.quantity),
         l.unit ?? 'Unidad',
         'Entrega completa',

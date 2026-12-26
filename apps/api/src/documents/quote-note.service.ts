@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import {
-  descripcionDeLinea,
+  renglonesDeLinea,
   formatMoney,
   orderTotal,
   type ExchangeRateSnapshot,
@@ -102,7 +102,7 @@ export class QuoteNoteService {
     // que no hay precio de lista ni descuento que desglosar.
     const rows = lines.map((l, i) => [
       String(i + 1),
-      descripcionDeLinea(l),
+      renglonesDeLinea(l).join('\n'),
       `${l.quantity}${l.unit ? ` ${l.unit}` : ''}`,
       money(l.unitPrice),
       money(l.quantity * l.unitPrice),

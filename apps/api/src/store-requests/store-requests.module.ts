@@ -2,11 +2,11 @@ import { Body, Controller, Delete, Get, Module, Param, Post, Query, UseGuards } 
 import { Throttle } from '@nestjs/throttler';
 import {
   StoreCustomRequestSchema,
-  StoreImageUploadUrlSchema,
+  StoreCustomUploadUrlSchema,
   StoreOrderRequestSchema,
   StoreRequestStatusSchema,
   type StoreCustomRequestDto,
-  type StoreImageUploadUrlDto,
+  type StoreCustomUploadUrlDto,
   type StoreOrderRequestDto,
 } from '@calc3d/shared';
 import { ProxyThrottlerGuard } from '../auth/throttler-proxy.guard';
@@ -46,7 +46,7 @@ export class StoreRequestsPublicController {
    *  Hereda el rate-limit estricto del controller (5/min por IP real). */
   @Post('uploads/custom-url')
   createCustomUploadUrl(
-    @Body(new ZodValidationPipe(StoreImageUploadUrlSchema)) dto: StoreImageUploadUrlDto,
+    @Body(new ZodValidationPipe(StoreCustomUploadUrlSchema)) dto: StoreCustomUploadUrlDto,
   ) {
     return this.service.createCustomUploadUrl(dto);
   }

@@ -4,7 +4,10 @@ import {
   costoDelEncargo,
   descripcionDeLinea,
   diasDeProduccion,
+  camposQueFaltan,
+  exigePersonalizacion,
   faltaPersonalizacion,
+  renglonesDeLinea,
   preciosDeEncargo,
   productosTocados,
   type ProductoParaEncargo,
@@ -342,5 +345,31 @@ describe('faltaPersonalizacion', () => {
 
   it('una ficha que ya no es personalizable no exige nada', () => {
     expect(faltaPersonalizacion(linea(), { ...obligatorio, custom: false })).toBe(false);
+  });
+});
+
+describe('campos de personalización en la línea', () => {
+  const base = { type: 'LIST' as const, maxLength: null, options: ['Rojo'], hint: null, required: true, onlyFor: null };
+  const COLOR = { ...base, id: 'c', label: 'Color 1' };
+  const ENLACE = { ...base, id: 'u', label: 'Enlace', type: 'LINK' as const, options: [], onlyFor: { group: 'Modelo', value: 'Letra B' } };
+  const ficha = { ...llaveros(), customFields: [COLOR, ENLACE] };
+  const datos = [{ campo: 'Color 1', valor: 'Rojo' }];
+
+  it('cada dato va en su renglón, y en uno solo donde no hay lugar', () => {
+    const l = linea({ customFields: datos });
+    expect(renglonesDeLinea(l)).toEqual(['Llaveros personalizados · Letra B', 'Color 1: Rojo']);
+    expect(descripcionDeLinea(l)).toBe('Llaveros personalizados · Letra B · Color 1: Rojo');
+  });
+
+  it('dice qué falta, y lo que depende de una opción solo con esa opción', () => {
+    expect(camposQueFaltan(linea(), ficha)).toEqual(['Color 1', 'Enlace']);
+    expect(camposQueFaltan(P25, ficha)).toEqual(['Color 1']);
+    expect(camposQueFaltan({ ...P25, customFields: datos }, ficha)).toEqual([]);
+    expect(camposQueFaltan(linea(), { ...ficha, custom: false })).toEqual([]);
+  });
+
+  it('con campos, el cuadro único deja de ser obligatorio', () => {
+    expect(exigePersonalizacion({ ...ficha, customRequired: true })).toBe(false);
+    expect(exigePersonalizacion({ ...ficha, customFields: [], customRequired: true })).toBe(true);
   });
 });

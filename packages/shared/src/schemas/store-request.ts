@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { STORE_MAX_OPTION_GROUPS } from './store';
+import { STORE_MAX_CUSTOM_FIELDS, STORE_MAX_OPTION_GROUPS } from './store';
 
 /**
  * Contratos de la BANDEJA DE TIENDA: lo que un visitante sin sesión puede
@@ -73,6 +73,14 @@ export const StoreRequestItemSchema = z.object({
    * (prefijo + HeadObject) antes de guardarla. El cliente nunca elige la clave.
    */
   customNote: z.string().trim().max(500, 'La nota no puede pasar de 500 caracteres').optional(),
+  /**
+   * Los campos de la ficha: id del campo → lo escrito. El servidor los revisa contra la
+   * ficha y guarda NOMBRE y valor. Acotado en cantidad por lo mismo que `options`.
+   */
+  customFields: z
+    .record(z.string().max(40), z.string().max(500))
+    .refine((c) => Object.keys(c).length <= STORE_MAX_CUSTOM_FIELDS, { message: 'Demasiados datos en un renglón' })
+    .optional(),
   customImageKey: z.string().max(200).optional(),
 });
 export type StoreRequestItemDto = z.infer<typeof StoreRequestItemSchema>;
@@ -108,7 +116,13 @@ export type StoreCustomRequestDto = z.infer<typeof StoreCustomRequestSchema>;
  * de fotos del panel (tipo + tamaño): un solo esquema para no divergir. El
  * endpoint público lo valida igual.
  */
-export { StoreImageUploadUrlSchema, type StoreImageUploadUrlDto, STORE_MAX_OPTION_GROUPS } from './store';
+export {
+  StoreCustomUploadUrlSchema,
+  type StoreCustomUploadUrlDto,
+  StoreImageUploadUrlSchema,
+  type StoreImageUploadUrlDto,
+  STORE_MAX_OPTION_GROUPS,
+} from './store';
 
 // ----- Lado del panel -----
 

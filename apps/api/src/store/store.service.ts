@@ -7,6 +7,8 @@ import {
   STORE_IMAGE_MAX_COUNT,
   STORE_IMAGE_MIME_TYPES,
   puede,
+  camposConOpcionPerdida,
+  camposPublicables,
   slugify,
   type Rol,
   type StoreCategoryDto,
@@ -97,6 +99,7 @@ export class StoreService {
     // Quien no puede publicar crea un borrador, sin error: es lo que vino a hacer.
     const visible = dto.visible && puede(rol, 'store.product.publish');
     this.assertUnDrivesPhoto(dto.optionGroups);
+    this.assertCamposConOpcion(dto);
     const slug = await this.uniqueSlug(organizationId, dto.slug ?? slugify(dto.name));
     if (!slug) throw new BadRequestException('El nombre no genera un enlace válido');
 
@@ -124,6 +127,8 @@ export class StoreService {
         custom: dto.custom,
         customRequired: dto.customRequired ?? false,
         customHint: dto.customHint || null,
+        customFields: (dto.customFields ?? []) as unknown as Prisma.InputJsonValue,
+        customPhoto: dto.customPhoto ?? true,
         specs: dto.specs as unknown as Prisma.InputJsonValue,
         priceTiers: (dto.priceTiers ?? []) as unknown as Prisma.InputJsonValue,
         minQty: dto.minQty,
@@ -168,6 +173,14 @@ export class StoreService {
 
     // A lo sumo un grupo define la foto (lo valida ANTES de escribir nada).
     if (dto.optionGroups !== undefined) this.assertUnDrivesPhoto(dto.optionGroups);
+    // Sobre el RESULTADO: se puede romper tocando los campos o borrando la opción.
+    if (dto.customFields !== undefined || dto.optionGroups !== undefined || dto.custom !== undefined) {
+      this.assertCamposConOpcion({
+        custom: dto.custom ?? current.custom,
+        customFields: dto.customFields ?? current.customFields,
+        optionGroups: dto.optionGroups ?? current.optionGroups,
+      });
+    }
 
     // Claves de R2 de las fotos que el diff borra en cascada: se eliminan del
     // bucket DESPUÉS del commit (si la transacción falla, no se tocó R2).
@@ -190,6 +203,10 @@ export class StoreService {
           ...(dto.custom !== undefined && { custom: dto.custom }),
           ...(dto.customRequired !== undefined && { customRequired: dto.customRequired }),
           ...(dto.customHint !== undefined && { customHint: dto.customHint || null }),
+          ...(dto.customFields !== undefined && {
+            customFields: dto.customFields as unknown as Prisma.InputJsonValue,
+          }),
+          ...(dto.customPhoto !== undefined && { customPhoto: dto.customPhoto }),
           ...(dto.specs !== undefined && { specs: dto.specs as unknown as Prisma.InputJsonValue }),
           ...(dto.priceTiers !== undefined && { priceTiers: dto.priceTiers as unknown as Prisma.InputJsonValue }),
           ...(dto.minQty !== undefined && { minQty: dto.minQty }),
@@ -482,6 +499,20 @@ export class StoreService {
         })),
       },
     }));
+  }
+
+  /** Un campo «solo para esta opción» sin su opción no se pediría nunca, y nadie lo notaría. */
+  private assertCamposConOpcion(p: {
+    custom: boolean;
+    customFields?: unknown;
+    optionGroups?: { name: string; options: { value: string }[] }[];
+  }) {
+    const perdidos = camposConOpcionPerdida(camposPublicables(p), p.optionGroups ?? []);
+    if (perdidos.length) {
+      throw new BadRequestException(
+        `La opción de la que depende «${perdidos[0]}» ya no existe. Corrige «Solo para esta opción».`,
+      );
+    }
   }
 
   /** A lo sumo un grupo puede definir la foto de la ficha: dos sería ambiguo. */

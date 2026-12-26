@@ -7,14 +7,17 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import {
+  camposPublicables,
   exigePersonalizacion,
   normalizePhone,
   precioConTramos,
+  revisarCampos,
+  type DatoDePersonalizacion,
+  type StoreCustomUploadUrlDto,
   type StorePriceTier,
   STORE_IMAGE_MAX_BYTES,
   STORE_IMAGE_MIME_TYPES,
   type StoreCustomRequestDto,
-  type StoreImageUploadUrlDto,
   type StoreOrderRequestDto,
   type OrderLine,
   type StoreRequestStatus,
@@ -52,6 +55,8 @@ export interface PricedLine {
   /** Personalización del cliente (solo en productos `custom`). La nota y la
    *  CLAVE de la foto en R2 (ya verificada). La bandeja publica la URL, no la clave. */
   customNote?: string;
+  /** Los campos de la ficha, con el NOMBRE que tenían al pedir. */
+  customFields?: DatoDePersonalizacion[];
   customImageKey?: string;
 }
 
@@ -78,17 +83,26 @@ export class StoreRequestsService {
    * elige), y la firma acota tipo y tamaño. Si R2 no está configurado, 503: la
    * landing esconde el cargador en vez de romperse.
    */
-  async createCustomUploadUrl(dto: StoreImageUploadUrlDto) {
+  async createCustomUploadUrl(dto: StoreCustomUploadUrlDto) {
     const organizationId = this.storeOrganizationId;
     if (!this.storage.configured) {
       throw new ServiceUnavailableException('La carga de fotos no está disponible');
     }
-    return this.storage.createUploadUrl({
+    const product = await this.prisma.storeProduct.findFirst({
+      where: { organizationId, slug: dto.slug, visible: true },
+      select: { custom: true, customPhoto: true },
+    });
+    if (!product?.custom || !product.customPhoto) {
+      throw new BadRequestException('Este producto no lleva foto');
+    }
+    const destino = await this.storage.createUploadUrl({
       organizationId,
       prefix: 'custom-uploads',
       contentType: dto.contentType,
       contentLength: dto.contentLength,
     });
+    // La dirección pública viaja en el mensaje de WhatsApp: es como la foto llega al taller.
+    return { ...destino, publicUrl: this.storage.publicUrl(destino.key) };
   }
 
   /**
@@ -169,7 +183,8 @@ export class StoreRequestsService {
 
       // Personalización: solo en productos `custom`, y la foto se verifica
       // contra el almacenamiento antes de aceptarla (prefijo + HeadObject).
-      const quierePersonalizar = item.customNote != null || item.customImageKey != null;
+      const quierePersonalizar =
+        item.customNote != null || item.customImageKey != null || item.customFields != null;
       if (quierePersonalizar && !product.custom) {
         throw new BadRequestException(`"${product.name}" no admite personalización`);
       }
@@ -179,6 +194,18 @@ export class StoreRequestsService {
         throw new BadRequestException(
           `Falta la personalización de "${product.name}": escríbela para poder pedirlo`,
         );
+      }
+      const campos = camposPublicables(product);
+      if (campos.length && item.customNote?.trim()) {
+        throw new BadRequestException(
+          `"${product.name}" se personaliza con sus campos. Recarga la página y complétalos.`,
+        );
+      }
+      const { errores, datos } = revisarCampos(campos, item.options, item.customFields ?? {});
+      const [error] = Object.values(errores);
+      if (error) throw new BadRequestException(`"${product.name}": ${error}`);
+      if (item.customImageKey && !product.customPhoto) {
+        throw new BadRequestException(`"${product.name}" no lleva foto`);
       }
       let customImageKey: string | undefined;
       if (item.customImageKey) {
@@ -252,6 +279,7 @@ export class StoreRequestsService {
         options: chosen,
         unitPrice: Number(unitPrice.toFixed(4)),
         ...(item.customNote ? { customNote: item.customNote } : {}),
+        ...(datos.length ? { customFields: datos } : {}),
         ...(customImageKey ? { customImageKey } : {}),
       };
       }),
@@ -448,7 +476,7 @@ export class StoreRequestsService {
  * Las opciones y la nota de personalización se meten DENTRO de la descripción a
  * propósito: el pedido y su nota de entrega solo muestran la descripción, así
  * que dejarlas aparte equivalía a producir sin saber de qué color ni qué pidió
- * el cliente. (La FOTO no se copia al pedido: se ve en la bandeja.)
+ * el cliente. Los CAMPOS sí tienen lugar propio en la línea, un renglón cada uno. (La FOTO no se copia al pedido: se ve en la bandeja.)
  */
 function toOrderLines(lines: unknown): OrderLine[] {
   if (!Array.isArray(lines)) return [];
@@ -466,6 +494,7 @@ function toOrderLines(lines: unknown): OrderLine[] {
       quantity: l.quantity,
       unit: 'u',
       unitPrice: l.unitPrice,
+      ...(l.customFields?.length ? { customFields: l.customFields } : {}),
     };
   });
 }

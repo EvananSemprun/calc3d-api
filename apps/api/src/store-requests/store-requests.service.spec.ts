@@ -3,7 +3,11 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { StoreOrderRequestSchema, StoreCustomRequestSchema } from '@calc3d/shared';
+import {
+  StoreCustomRequestSchema,
+  StoreCustomUploadUrlSchema,
+  StoreOrderRequestSchema,
+} from '@calc3d/shared';
 import { StoreRequestsService } from './store-requests.service';
 
 /**
@@ -25,7 +29,10 @@ const OTRA_ORG = 'org-2';
 
 function hacerPrisma() {
   const prisma = {
-    storeProduct: { findMany: jest.fn() },
+    storeProduct: {
+      findMany: jest.fn(),
+      findFirst: jest.fn().mockResolvedValue({ custom: true, customPhoto: true }),
+    },
     storeRequest: {
       create: jest.fn().mockResolvedValue({ createdAt: new Date('2026-08-22T12:00:00Z') }),
       findFirst: jest.fn(),
@@ -507,7 +514,7 @@ describe('StoreRequestsService — subida de foto del cliente', () => {
     });
     const service = hacerServicio(prisma, ORG, storage);
 
-    const r = await service.createCustomUploadUrl({ contentType: 'image/png', contentLength: 1000 });
+    const r = await service.createCustomUploadUrl({ slug: 'taza', contentType: 'image/png', contentLength: 1000 });
 
     expect(storage.createUploadUrl).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -527,7 +534,7 @@ describe('StoreRequestsService — subida de foto del cliente', () => {
     const service = hacerServicio(prisma, ORG, storage);
 
     await expect(
-      service.createCustomUploadUrl({ contentType: 'image/png', contentLength: 1000 }),
+      service.createCustomUploadUrl({ slug: 'taza', contentType: 'image/png', contentLength: 1000 }),
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 });
@@ -539,6 +546,7 @@ describe('StoreRequestsService — personalización del cliente', () => {
     priceUsd: 10,
     minQty: 1,
     custom: true,
+    customPhoto: true,
     optionGroups: [],
   };
   const pedido = (extra: Record<string, unknown>) =>
@@ -685,6 +693,7 @@ describe('StoreRequestsService — personalización obligatoria', () => {
     minQty: 1,
     custom: true,
     customRequired: true,
+    customPhoto: true,
     optionGroups: [],
   };
   const cuerpo = (extra: Record<string, unknown>) =>
@@ -731,5 +740,154 @@ describe('StoreRequestsService — personalización obligatoria', () => {
     const { prisma, service } = con({ ...INFINITO, custom: false });
     await service.submitOrder(cuerpo({}));
     expect(prisma.storeRequest.create).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * Campos por producto y foto por producto. Mismo criterio: el cuerpo es el de un `curl`,
+ * pasa por el contrato real, y ninguna de estas reglas puede vivir solo en la pantalla.
+ */
+describe('StoreRequestsService — campos de personalización', () => {
+  const base = { maxLength: null, options: [], hint: null, required: true, onlyFor: null };
+  const LLAVEROS = {
+    slug: 'par',
+    name: 'Par de llaveros',
+    priceUsd: 3,
+    minQty: 1,
+    custom: true,
+    customRequired: true,
+    customPhoto: true,
+    customFields: [
+      { ...base, id: 'c1', label: 'Color 1', type: 'LIST', options: ['Rojo', 'Blanco'] },
+      { ...base, id: 'ini', label: 'Inicial', type: 'TEXT', maxLength: 1 },
+      { ...base, id: 'url', label: 'Enlace', type: 'LINK', onlyFor: { group: 'Modelo', value: 'Canción' } },
+    ],
+    optionGroups: [
+      {
+        name: 'Modelo',
+        required: true,
+        options: [
+          { value: 'Gatitos', priceDeltaUsd: 0 },
+          { value: 'Canción', priceDeltaUsd: 2 },
+        ],
+      },
+    ],
+  };
+  const BIEN = { c1: 'Rojo', ini: 'Y' };
+  const cuerpo = (modelo: string, extra: Record<string, unknown>) =>
+    StoreOrderRequestSchema.parse({
+      customer: { name: 'Ana', phone: '04121234567' },
+      items: [{ slug: 'par', qty: 1, options: { Modelo: modelo }, ...extra }],
+    });
+  const con = (producto: Record<string, unknown>) => {
+    const prisma = hacerPrisma();
+    prisma.storeProduct.findMany.mockResolvedValue([producto]);
+    const storage = hacerStorage();
+    storage.head.mockResolvedValue({ contentType: 'image/png', contentLength: 1000 });
+    return { prisma, storage, service: hacerServicio(prisma, ORG, storage) };
+  };
+
+  it.each([
+    ['sin ningún dato', 'Gatitos', {}],
+    ['con solo una nota, como antes', 'Gatitos', { customNote: 'rojo y blanco' }],
+    ['con los datos Y una nota colada', 'Gatitos', { customFields: BIEN, customNote: 'otra cosa' }],
+    ['con un obligatorio en blanco', 'Gatitos', { customFields: { ...BIEN, ini: '  ' } }],
+    ['con un color inventado', 'Gatitos', { customFields: { ...BIEN, c1: 'Dorado' } }],
+    ['pasado del máximo', 'Gatitos', { customFields: { ...BIEN, ini: 'YJ' } }],
+    ['con un dato que la ficha no pide', 'Gatitos', { customFields: { ...BIEN, pagado: 'sí' } }],
+    ['con el enlace en un modelo que no lo lleva', 'Gatitos', { customFields: { ...BIEN, url: 'https://a.com' } }],
+    ['Canción sin su enlace', 'Canción', { customFields: BIEN }],
+    ['Canción con un enlace que ejecuta código', 'Canción', { customFields: { ...BIEN, url: 'javascript:alert(1)' } }],
+  ])('rechaza el pedido %s y no guarda nada', async (_c, modelo, extra) => {
+    const { prisma, service } = con(LLAVEROS);
+    await expect(service.submitOrder(cuerpo(modelo, extra))).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.storeRequest.create).not.toHaveBeenCalled();
+  });
+
+  it('guarda cada dato con su nombre, y los campos no cambian el precio', async () => {
+    const { prisma, service } = con(LLAVEROS);
+    await service.submitOrder(cuerpo('Canción', { customFields: { ...BIEN, url: 'open.spotify.com/track/1' } }));
+    const linea = prisma.storeRequest.create.mock.calls[0][0].data.lines[0];
+    expect(linea.customFields).toEqual([
+      { campo: 'Color 1', valor: 'Rojo' },
+      { campo: 'Inicial', valor: 'Y' },
+      { campo: 'Enlace', valor: 'https://open.spotify.com/track/1' },
+    ]);
+    expect(linea.unitPrice).toBe(5);
+  });
+
+  it('un producto SIN campos no acepta campos, y su nota sigue como siempre', async () => {
+    const sin = { ...LLAVEROS, customFields: [] };
+    await expect(
+      con(sin).service.submitOrder(cuerpo('Gatitos', { customNote: 'hola', customFields: { x: 'y' } })),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    const { prisma, service } = con(sin);
+    await service.submitOrder(cuerpo('Gatitos', { customNote: 'rojo' }));
+    const linea = prisma.storeRequest.create.mock.calls[0][0].data.lines[0];
+    expect(linea.customNote).toBe('rojo');
+    expect(linea).not.toHaveProperty('customFields');
+  });
+
+  it('al confirmar, los datos llegan al encargo como campos y no perdidos', async () => {
+    const { prisma, service } = con(LLAVEROS);
+    prisma.storeRequest.findFirst.mockResolvedValue({
+      id: 'r1', organizationId: ORG, kind: 'ORDER', status: 'NEW', customerName: 'Ana',
+      customerPhone: '0412', customerPhoneKey: '58412', customerNote: null, description: null,
+      lines: [{ slug: 'par', description: 'Par', quantity: 1, options: {}, unitPrice: 3, customFields: [{ campo: 'Color 1', valor: 'Rojo' }] }],
+    });
+    prisma.client.create.mockResolvedValue({ id: 'c1' });
+    prisma.order.create.mockResolvedValue({ id: 'o1', code: 1 });
+    await service.confirm(ORG, 'r1');
+    expect(prisma.order.create.mock.calls[0][0].data.lines[0].customFields).toEqual([
+      { campo: 'Color 1', valor: 'Rojo' },
+    ]);
+  });
+
+  describe('foto del cliente', () => {
+    const FOTO = { customImageKey: 'org-1/custom-uploads/2026-12/x.png' };
+    const SUBIDA = { slug: 'par', contentType: 'image/png' as const, contentLength: 1000 };
+
+    it('apagada: el pedido con foto se rechaza sin consultar el almacenamiento', async () => {
+      const { prisma, storage, service } = con({ ...LLAVEROS, customPhoto: false });
+      await expect(
+        service.submitOrder(cuerpo('Gatitos', { customFields: BIEN, ...FOTO })),
+      ).rejects.toThrow('no lleva foto');
+      expect(storage.head).not.toHaveBeenCalled();
+      expect(prisma.storeRequest.create).not.toHaveBeenCalled();
+    });
+
+    it('encendida: entra', async () => {
+      const { prisma, service } = con(LLAVEROS);
+      await service.submitOrder(cuerpo('Gatitos', { customFields: BIEN, ...FOTO }));
+      expect(prisma.storeRequest.create.mock.calls[0][0].data.lines[0].customImageKey).toBe(FOTO.customImageKey);
+    });
+
+    it.each([
+      ['con la foto apagada', { custom: true, customPhoto: false }],
+      ['que no se personaliza', { custom: false, customPhoto: true }],
+      ['que no existe o es borrador', null],
+    ])('no da permiso de subida para un producto %s', async (_c, producto) => {
+      const { prisma, storage, service } = con(LLAVEROS);
+      prisma.storeProduct.findFirst.mockResolvedValue(producto);
+      await expect(service.createCustomUploadUrl(SUBIDA)).rejects.toBeInstanceOf(BadRequestException);
+      expect(storage.createUploadUrl).not.toHaveBeenCalled();
+      expect(prisma.storeProduct.findFirst.mock.calls[0][0].where).toEqual({
+        organizationId: ORG, slug: 'par', visible: true,
+      });
+    });
+
+    it('con permiso devuelve también la dirección pública, para el WhatsApp', async () => {
+      const { storage, service } = con(LLAVEROS);
+      storage.createUploadUrl.mockResolvedValue({ key: 'org-1/custom-uploads/x.png', url: 'u', headers: {}, expiresInSeconds: 300 });
+      expect(await service.createCustomUploadUrl(SUBIDA)).toMatchObject({
+        publicUrl: 'https://cdn.example/org-1/custom-uploads/x.png',
+      });
+    });
+
+    it('la ruta pública exige decir de qué producto es la foto', () => {
+      const sinSlug = { contentType: SUBIDA.contentType, contentLength: SUBIDA.contentLength };
+      expect(StoreCustomUploadUrlSchema.safeParse(sinSlug).success).toBe(false);
+      expect(StoreCustomUploadUrlSchema.safeParse(SUBIDA).success).toBe(true);
+    });
   });
 });

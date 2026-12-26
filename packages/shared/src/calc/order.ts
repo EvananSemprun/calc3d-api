@@ -13,6 +13,7 @@ export interface OrderLine {
   productId?: string | null;
   options?: OrderLineOption[];
   customNote?: string | null;
+  customFields?: { campo: string; valor: string }[];
   priceMode?: PriceMode;
   unitCost?: number | null;
 }

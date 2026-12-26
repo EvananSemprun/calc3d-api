@@ -570,3 +570,42 @@ describe('personalización obligatoria y su texto de ayuda', () => {
     expect(data).not.toHaveProperty('customHint');
   });
 });
+
+describe('campos de personalización y foto por producto', () => {
+  const CAMPO = {
+    id: 'u', label: 'Enlace', type: 'LINK' as const, maxLength: null, options: [], hint: null,
+    required: true, onlyFor: { group: 'Modelo', value: 'Canción' },
+  };
+  const modelo = (value: string) => [
+    { name: 'Modelo', required: true, drivesPhoto: false, options: [{ value, priceDeltaUsd: 0 }] },
+  ];
+  const base = { ...BASE, name: 'Par', priceUsd: 3, custom: true };
+
+  it('al crear guarda lo que viene; sin nada queda sin campos y con foto', async () => {
+    const { prisma, service } = makeDeps();
+    await service.create(ORG, { ...base, optionGroups: modelo('Canción'), customFields: [CAMPO], customPhoto: false }, 'OWNER');
+    await service.create(ORG, base, 'OWNER');
+    const [a, b] = prisma.storeProduct.create.mock.calls.map((c) => c[0].data);
+    expect(a).toMatchObject({ customFields: [CAMPO], customPhoto: false });
+    expect(b).toMatchObject({ customFields: [], customPhoto: true });
+  });
+
+  it('actualizar sin mandarlos no los toca; mandándolos, sí', async () => {
+    const { prisma, service } = makeDeps();
+    await service.update(ORG, 'sp1', { summary: 'x' }, 'OWNER');
+    await service.update(ORG, 'sp1', { customFields: [], customPhoto: false }, 'OWNER');
+    const [a, b] = prisma.storeProduct.update.mock.calls.map((c) => c[0].data);
+    expect(a).not.toHaveProperty('customFields');
+    expect(a).not.toHaveProperty('customPhoto');
+    expect(b).toMatchObject({ customFields: [], customPhoto: false });
+  });
+
+  it('no guarda un campo que depende de una opción que no existe', async () => {
+    const { prisma, service } = makeDeps();
+    const malo = { custom: true, customFields: [CAMPO], optionGroups: modelo('Gatitos') };
+    await expect(service.create(ORG, { ...base, ...malo }, 'OWNER')).rejects.toThrow('Enlace');
+    await expect(service.update(ORG, 'sp1', malo, 'OWNER')).rejects.toThrow('Enlace');
+    expect(prisma.storeProduct.create).not.toHaveBeenCalled();
+    expect(prisma.storeProduct.update).not.toHaveBeenCalled();
+  });
+});

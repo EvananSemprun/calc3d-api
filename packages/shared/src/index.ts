@@ -39,6 +39,7 @@ export * from './calc/equipment';
 export * from './calc/resultado-de-operacion';
 export * from './calc/production';
 export * from './calc/order';
+export * from './calc/campos-personalizacion';
 export * from './calc/encargo-desde-producto';
 export * from './calc/product';
 export * from './calc/campaign';
